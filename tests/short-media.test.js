@@ -265,20 +265,10 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
     assert.ok(!/^:fullscreen/m.test(css), 'unscoped :fullscreen rule must not exist');
     assert.ok(!/^#layers /m.test(css), 'unscoped #layers rule must not exist');
 
-    // Definite height chain & tweet-body guards
-    assert.ok(
-      css.includes("div[style*='aspect-ratio']:has([data-testid='tweetPhoto']):not(:has([role='group'])):not(:has([lang])):not(:has(article))")
-    );
+    // Photo wrapper & tweet-body guards (must NOT collapse inner photo spacer divs to 0px)
     assert.ok(
       css.includes("div[style*='aspect-ratio']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))")
     );
-    const aspectRatioOuter = css.match(
-      /div\[style\*='aspect-ratio'\]:has\(\[data-testid='tweetPhoto'\]\)[\s\S]*?\}/
-    );
-    assert.ok(aspectRatioOuter, 'outer aspect-ratio photo wrapper rule must exist');
-    assert.ok(aspectRatioOuter[0].includes('height: var(--xtb-media-h) !important;'));
-    assert.ok(aspectRatioOuter[0].includes('max-height: var(--xtb-media-h) !important;'));
-
     assert.ok(
       css.includes("div:has(> a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
       'direct photo link parent must guard against collapsing tweet text'
@@ -288,25 +278,17 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
       '2-level photo link ancestor must guard against collapsing tweet text'
     );
     assert.ok(
-      css.includes("a[href*='/photo/']:not(div[style*='aspect-ratio'] a[href*='/photo/']):not(div[style*='padding-bottom'] a[href*='/photo/']):not([data-testid='ScrollSnap-List'] a[href*='/photo/'])"),
-      'standalone single photo link without definite wrapper must have definite height fallback'
+      css.includes("div[style*='padding-bottom']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
+      'outer padding-bottom rule must target wrapper containing photo link, not inner tweetPhoto spacer'
     );
-
-    // Inner ratio container clamp inside a[href*='/photo/'] and tweetPhoto
-    const photoInnerBlock = css.match(
-      /a\[href\*='\/photo\/'\] div\[style\*='padding-bottom'\][\s\S]*?\}/
+    assert.ok(
+      !css.includes("a[href*='/photo/'] div[style*='padding-bottom']"),
+      'must NOT zero inner photo spacer padding-bottom (causes blank black photo boxes on real X.com)'
     );
-    assert.ok(photoInnerBlock, 'must clamp inner ratio containers under photo links');
-    const block = photoInnerBlock[0];
-    assert.ok(block.includes("a[href*='/photo/'] div[style*='margin-bottom']"));
-    assert.ok(block.includes("a[href*='/photo/'] div[style*='aspect-ratio']"));
-    assert.ok(block.includes("[data-testid='tweetPhoto'] div[style*='padding-bottom']"));
-    assert.ok(block.includes('padding-bottom: 0 !important;'));
-    assert.ok(block.includes('margin-bottom: 0 !important;'));
-    assert.ok(block.includes('aspect-ratio: unset !important;'));
-    assert.ok(block.includes('height: 100% !important;'));
-    assert.ok(block.includes('max-height: var(--xtb-media-h) !important;'));
-    assert.ok(block.includes('overflow: hidden !important;'));
+    assert.ok(
+      !css.includes("[data-testid='tweetPhoto'] div[style*='padding-bottom']"),
+      'must NOT zero tweetPhoto inner spacer padding-bottom'
+    );
   }
 
   const fullCss = buildShortMediaCss({ height: 180, fitMode: true, cards: true });
@@ -315,14 +297,16 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
   assert.ok(fullCss.includes("[data-testid='articleCoverImage']"));
   assert.ok(fullCss.includes("div[style*='--article-tone']"));
   assert.ok(fullCss.includes('background-size: contain !important;'), 'fitMode must handle tweetPhoto background layer');
+  const fitPhotoImgBlock = fullCss.match(/\[data-testid='tweetPhoto'\] img,\n[^\n]*a\[href\*='\/photo\/'\] img \{[\s\S]*?\}/);
+  assert.ok(fitPhotoImgBlock, 'fitMode photo img block must exist');
+  assert.ok(fitPhotoImgBlock[0].includes('height: auto !important;'), 'fitMode photo img must use height: auto to avoid 0px collapse');
 
-  // fitMode: false uses height: 100% (safe for multi-row grids) and background-size: cover
+  // fitMode: false uses height: var(--xtb-media-h) and background-size: cover
   const coverCss = buildShortMediaCss({ height: 180, fitMode: false, cards: true });
   const coverPhotoImgBlock = coverCss.match(/\[data-testid='tweetPhoto'\] img,\n[^\n]*a\[href\*='\/photo\/'\] img \{[\s\S]*?\}/);
   assert.ok(coverPhotoImgBlock, 'cover mode photo img block must exist');
   assert.ok(coverPhotoImgBlock[0].includes('object-fit: cover !important;'));
-  assert.ok(coverPhotoImgBlock[0].includes('height: 100% !important;'));
-  assert.ok(!/^\s*height:\s*var\(--xtb-media-h\)/m.test(coverPhotoImgBlock[0]));
+  assert.ok(coverPhotoImgBlock[0].includes('height: var(--xtb-media-h) !important;'));
   assert.ok(coverCss.includes('background-size: cover !important;'), 'cover mode must set background-size: cover');
 
   // Video outer containers must not force overflow: hidden (preserves quality menu popup)
