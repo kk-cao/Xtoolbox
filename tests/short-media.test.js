@@ -265,17 +265,35 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
     assert.ok(!/^:fullscreen/m.test(css), 'unscoped :fullscreen rule must not exist');
     assert.ok(!/^#layers /m.test(css), 'unscoped #layers rule must not exist');
 
-    // Photo wrapper & tweet-body guards (must NOT collapse inner photo spacer divs to 0px)
+    // Photo wrapper & tweet-body guards (must NOT collapse inner photo spacer divs to 0px
+    // and must NOT unset aspect-ratio or collapse flex-start wrappers to width: 0)
     assert.ok(
       css.includes("div[style*='aspect-ratio']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))")
     );
+    const photoAspectBlock = css.match(/div\[style\*='aspect-ratio'\]:has\(a\[href\*='\/photo\/'\]\)[\s\S]*?\}/);
+    assert.ok(photoAspectBlock, 'aspect-ratio photo block must exist');
+    assert.ok(!photoAspectBlock[0].includes('aspect-ratio: unset'), 'must preserve aspect-ratio so flex-start portrait photos keep width');
+    assert.ok(photoAspectBlock[0].includes('height: var(--xtb-media-h) !important;'));
+
+    const videoAspectBlock = css.match(/div\[style\*='aspect-ratio'\]:has\(video\)[\s\S]*?\}/);
+    assert.ok(videoAspectBlock, 'aspect-ratio video block must exist');
+    assert.ok(!videoAspectBlock[0].includes('aspect-ratio: unset'), 'must preserve aspect-ratio for portrait videos');
+
     assert.ok(
-      css.includes("div:has(> a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
+      css.includes("div:has(> a[href*='/photo/']):not([style*='aspect-ratio']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
       'direct photo link parent must guard against collapsing tweet text'
     );
     assert.ok(
-      css.includes("div:has(> div > a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
+      css.includes("div:has(> div > a[href*='/photo/']):not([style*='aspect-ratio']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
       '2-level photo link ancestor must guard against collapsing tweet text'
+    );
+    assert.ok(
+      css.includes("div:has(> div[style*='padding-bottom'] a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
+      'flex-start outer wrapper around padding-bottom photo must stretch width using flat :has()'
+    );
+    assert.ok(
+      !/:has\([^)]*:has\(/.test(css),
+      'CSS must NOT contain nested :has(...:has(...)) which browsers drop as invalid'
     );
     assert.ok(
       css.includes("div[style*='padding-bottom']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
