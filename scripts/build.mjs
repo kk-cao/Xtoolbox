@@ -10,8 +10,8 @@ const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8
 
 const isWatch = process.argv.includes('--watch');
 const distDir = path.join(rootDir, 'dist');
-const outUserJs = path.join(distDir, 'x-neat.user.js');
-const outMetaJs = path.join(distDir, 'x-neat.meta.js');
+const outUserJs = path.join(distDir, 'xtoolbox.user.js');
+const outMetaJs = path.join(distDir, 'xtoolbox.meta.js');
 const banner = buildUserScriptBanner(pkg.version);
 const metaContent = `${banner}\n`;
 
@@ -21,17 +21,17 @@ function verifyAndEmitMeta() {
 
   const userJs = fs.readFileSync(outUserJs, 'utf8');
   if (!userJs.startsWith(metaContent)) {
-    throw new Error('dist/x-neat.user.js header does not match dist/x-neat.meta.js');
+    throw new Error('dist/xtoolbox.user.js header does not match dist/xtoolbox.meta.js');
   }
   // Syntax self-check on final bundle
   new Function(userJs);
 
   const kb = (Buffer.byteLength(userJs, 'utf8') / 1024).toFixed(1);
-  console.log(`[build] dist/x-neat.user.js (${kb} KB) & dist/x-neat.meta.js v${pkg.version}`);
+  console.log(`[build] dist/xtoolbox.user.js (${kb} KB) & dist/xtoolbox.meta.js v${pkg.version}`);
 }
 
 const postBuildPlugin = {
-  name: 'x-neat-post-build',
+  name: 'xtoolbox-post-build',
   setup(build) {
     build.onEnd((result) => {
       if (result.errors.length > 0) return;
@@ -53,7 +53,7 @@ const buildOptions = {
   minify: false,
   charset: 'utf8',
   define: {
-    __X_NEAT_VERSION__: JSON.stringify(pkg.version)
+    __XTOOLBOX_VERSION__: JSON.stringify(pkg.version)
   },
   banner: { js: banner },
   outfile: outUserJs,

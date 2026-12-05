@@ -1,29 +1,26 @@
 import {
   STORAGE_KEYS,
-  ICONS,
   createSvgEl,
-  injectStyle,
   ensureHideStyles,
   resolveTweetContainer,
   storage,
   gmStorage,
   isZh,
-  L
+  L,
+  buildSection,
+  buildSegmented,
+  buildSwitchRow
 } from '../../core/shared.js';
 import { router } from '../../core/router.js';
-import { XBLOCK_CSS } from './xblock.css.js';
 import {
-  CURRENT_DEFAULT_VERSION,
+  getRuleDisplayType,
   normalizeAndValidateRule,
-  isRegexRuleValue,
   sanitizeRules,
   applyRulePatch,
   compileRules,
   matchTweet,
   parseImportText,
   isShortDisplayName,
-  resolveInitialEnabled,
-  getDefaultRules,
   loadStoredRules,
   extractDisplayName,
   collectTweetTexts,
@@ -33,27 +30,50 @@ import {
   CLOUD_CHECK_INTERVAL,
   loadWebdavConfig,
   saveWebdavConfig,
+  testWebdavConnection,
   backupRulesToWebdav,
   restoreRulesFromWebdav,
   checkCloudRulesUpdate
 } from './webdav.js';
+
+const MODULE_ID = 'block';
+const HIDE_CLASS = 'xtb-hide-filter';
+const QB_CLASS = 'xtb-qb-btn';
+const BANNER_UPDATE_ID = 'block-cloud-update';
+const BANNER_CONFLICT_ID = 'block-cloud-conflict';
 
 const MAX_COUNTED_IDS = 3000;
 const SCAN_THROTTLE_MS = 80;
 const SCAN_MAX_WAIT_MS = 200;
 const AUTO_BACKUP_DELAY_MS = 60000;
 
+function readStats() {
+  const raw = storage.getJson(STORAGE_KEYS.FILTER_STATS, null);
+  const total = Number.isInteger(raw?.total) && raw.total >= 0 ? raw.total : 0;
+  const lastCloudCheck = Number.isFinite(raw?.lastCloudCheck) && raw.lastCloudCheck >= 0
+    ? raw.lastCloudCheck
+    : 0;
+  const countedIds = Array.isArray(raw?.countedIds)
+    ? raw.countedIds.filter((id) => typeof id === 'string' && id).slice(-MAX_COUNTED_IDS)
+    : [];
+  return { total, countedIds, lastCloudCheck };
+}
+
 export function createXBlockModule() {
-  let enabled = resolveInitialEnabled(storage, gmStorage);
-  let defaultsPersisted = false;
+  let enabled = storage.get(STORAGE_KEYS.FILTER_ENABLED) === '1';
   let rulesList = [];
   let rulesVersion = 0;
   let compiledRules = compileRules([]);
-  let hiddenCountSession = 0;
-  let activeTab = 'name';
-  let searchQuery = '';
-  let menuBody = null;
-  let counterEl = null;
+  let activeFilter = 'all';
+
+  let paneRoot = null;
+  let ownPaneNodes = [];
+  let countEl = null;
+  let listEl = null;
+  let emptyEl = null;
+  let segControl = null;
+  let webdavActionButtons = [];
+
   let hostApi = null;
   let started = false;
   let observedMain = null;
@@ -64,7 +84,7 @@ export function createXBlockModule() {
   let scanTimer = null;
   let maxWaitTimer = null;
   let autoBackupTimer = null;
-  let persistCountedTimer = null;
+  let persistStatsTimer = null;
 
   let webdavBusy = false;
   let dismissedCloudHash = '';
@@ -72,37 +92,38 @@ export function createXBlockModule() {
 
   let articleCache = new WeakMap();
   const countedEls = new WeakSet();
-  const countedIds = new Set();
 
-  // 初始化已计数推文 ID 集合并强制限容
-  const initialCounted = storage.getJson(STORAGE_KEYS.XB_COUNTED, [], Array.isArray);
-  for (let i = Math.max(0, initialCounted.length - MAX_COUNTED_IDS); i < initialCounted.length; i += 1) {
-    if (typeof initialCounted[i] === 'string' && initialCounted[i]) {
-      countedIds.add(initialCounted[i]);
+  const initialStats = readStats();
+  let totalHiddenCount = initialStats.total;
+  let lastCloudCheckAt = initialStats.lastCloudCheck;
+  const countedIds = new Set(initialStats.countedIds);
+
+  function toast(msg, tone = 'info') {
+    hostApi?.showToast?.(msg, tone);
+  }
+
+  function writeStatsNow() {
+    storage.setJson(STORAGE_KEYS.FILTER_STATS, {
+      total: totalHiddenCount,
+      countedIds: Array.from(countedIds).slice(-MAX_COUNTED_IDS),
+      lastCloudCheck: lastCloudCheckAt
+    });
+  }
+
+  function schedulePersistStats() {
+    if (persistStatsTimer) return;
+    persistStatsTimer = setTimeout(() => {
+      persistStatsTimer = null;
+      writeStatsNow();
+    }, 1000);
+  }
+
+  function flushStats() {
+    if (persistStatsTimer) {
+      clearTimeout(persistStatsTimer);
+      persistStatsTimer = null;
+      writeStatsNow();
     }
-  }
-
-  function toast(msg, isError = false, duration = 2200) {
-    hostApi?.showToast?.(msg, isError, duration);
-  }
-
-  function getCumulativeCount() {
-    const parsed = Number.parseInt(storage.get(STORAGE_KEYS.XB_TOTAL, '0'), 10);
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
-  }
-
-  function addCumulativeCount() {
-    const next = getCumulativeCount() + 1;
-    storage.set(STORAGE_KEYS.XB_TOTAL, String(next));
-    return next;
-  }
-
-  function persistCounted() {
-    if (persistCountedTimer) return;
-    persistCountedTimer = setTimeout(() => {
-      persistCountedTimer = null;
-      storage.setJson(STORAGE_KEYS.XB_COUNTED, Array.from(countedIds).slice(-MAX_COUNTED_IDS));
-    }, 1500);
   }
 
   function addCountedId(id) {
@@ -113,12 +134,11 @@ export function createXBlockModule() {
       if (oldest === undefined) break;
       countedIds.delete(oldest);
     }
-    persistCounted();
     return true;
   }
 
   function tweetIdOf(article) {
-    if (!article || typeof article.querySelector !== 'function') return null;
+    if (!article || typeof article.querySelectorAll !== 'function') return null;
 
     // 优先锚定主推文 <time> 所在状态链接，隔离引用推文链接
     const times = article.querySelectorAll('time');
@@ -150,9 +170,9 @@ export function createXBlockModule() {
       if (countedEls.has(article)) return;
       countedEls.add(article);
     }
-    hiddenCountSession += 1;
-    addCumulativeCount();
-    updateCounterUI();
+    totalHiddenCount += 1;
+    schedulePersistStats();
+    updateCountLabel();
   }
 
   function setRulesInMemory(nextRules) {
@@ -161,32 +181,18 @@ export function createXBlockModule() {
     compiledRules = compileRules(rulesList);
   }
 
-  function ensureRulesLoaded(persistDefaults) {
-    const loaded = loadStoredRules(storage, {
-      isZhLocale: isZh(),
-      persistDefaults: Boolean(persistDefaults)
-    });
-    if (persistDefaults) defaultsPersisted = true;
-    setRulesInMemory(loaded);
+  function ensureRulesLoaded() {
+    setRulesInMemory(loadStoredRules(storage));
   }
 
   function syncRulesFromStorage() {
-    if (!storage.has(STORAGE_KEYS.XB_RULES)) return;
-    const diskRules = loadStoredRules(storage, {
-      isZhLocale: isZh(),
-      persistDefaults: false
-    });
-    setRulesInMemory(diskRules);
+    setRulesInMemory(loadStoredRules(storage));
   }
 
   function onStorageEvent(e) {
-    if (!e || (e.key !== STORAGE_KEYS.XB_RULES && e.key !== null)) return;
-    const diskRules = loadStoredRules(storage, {
-      isZhLocale: isZh(),
-      persistDefaults: false
-    });
-    setRulesInMemory(diskRules);
-    if (menuBody) renderRuleTabsAndList();
+    if (!e || (e.key !== STORAGE_KEYS.FILTER_RULES && e.key !== null)) return;
+    setRulesInMemory(loadStoredRules(storage));
+    if (paneRoot) renderRuleList();
     if (enabled) {
       unhideAll();
       scanAndHideTweets();
@@ -197,37 +203,21 @@ export function createXBlockModule() {
    * 写入前重读最新 storage 并应用本次增删，防止多 Tab 互覆。
    */
   function mutateRules(patch) {
-    if (!defaultsPersisted) {
-      ensureRulesLoaded(true);
-    }
-    const diskRules = loadStoredRules(storage, {
-      isZhLocale: isZh(),
-      persistDefaults: true
-    });
+    const diskRules = loadStoredRules(storage);
     const result = applyRulePatch(diskRules, patch);
-    storage.setJson(STORAGE_KEYS.XB_RULES, result.rules);
+    storage.setJson(STORAGE_KEYS.FILTER_RULES, result.rules);
     setRulesInMemory(result.rules);
     return result;
   }
 
-  function resetToDefaults() {
-    const defaults = getDefaultRules(isZh());
-    storage.setJson(STORAGE_KEYS.XB_RULES, defaults);
-    if (isZh()) {
-      storage.set(STORAGE_KEYS.XB_DEFAULT_VER, String(CURRENT_DEFAULT_VERSION));
-    }
-    defaultsPersisted = true;
-    setRulesInMemory(defaults);
-    return defaults;
+  function clearAllRules() {
+    storage.setJson(STORAGE_KEYS.FILTER_RULES, []);
+    setRulesInMemory([]);
   }
 
   function replaceRulesFromCloud(cloudRules) {
     const clean = sanitizeRules(cloudRules);
-    storage.setJson(STORAGE_KEYS.XB_RULES, clean);
-    if (isZh()) {
-      storage.set(STORAGE_KEYS.XB_DEFAULT_VER, String(CURRENT_DEFAULT_VERSION));
-    }
-    defaultsPersisted = true;
+    storage.setJson(STORAGE_KEYS.FILTER_RULES, clean);
     setRulesInMemory(clean);
   }
 
@@ -255,14 +245,14 @@ export function createXBlockModule() {
 
   function unhideAll() {
     if (typeof document === 'undefined') return;
-    document.querySelectorAll('.xtk-hide-xb').forEach((el) => {
-      el.classList.remove('xtk-hide-xb');
+    document.querySelectorAll(`.${HIDE_CLASS}`).forEach((el) => {
+      el.classList.remove(HIDE_CLASS);
     });
   }
 
   function removeQuickBlockButtons() {
     if (typeof document === 'undefined') return;
-    document.querySelectorAll('.xtk-qb-btn').forEach((btn) => btn.remove());
+    document.querySelectorAll(`.${QB_CLASS}`).forEach((btn) => btn.remove());
   }
 
   function clearScanTimers() {
@@ -287,11 +277,9 @@ export function createXBlockModule() {
   }
 
   function setWebdavButtonsDisabled(disabled) {
-    if (!menuBody) return;
-    const b1 = menuBody.querySelector('[data-r="webdav-backup"]');
-    const b2 = menuBody.querySelector('[data-r="webdav-restore"]');
-    if (b1) b1.disabled = disabled;
-    if (b2) b2.disabled = disabled;
+    for (let i = 0; i < webdavActionButtons.length; i += 1) {
+      webdavActionButtons[i].disabled = Boolean(disabled);
+    }
   }
 
   function scheduleAutoBackup() {
@@ -299,28 +287,66 @@ export function createXBlockModule() {
       clearTimeout(autoBackupTimer);
       autoBackupTimer = null;
     }
-    const cfg = loadWebdavConfig({ storage, gmStorage });
+    const cfg = loadWebdavConfig({ gmStorage });
     if (!cfg.autoBackup || !cfg.base) return;
     autoBackupTimer = setTimeout(() => {
       autoBackupTimer = null;
       syncRulesFromStorage();
-      const latestCfg = loadWebdavConfig({ storage, gmStorage });
+      const latestCfg = loadWebdavConfig({ gmStorage });
       if (!enabled || !latestCfg.autoBackup || !latestCfg.base || rulesList.length === 0) return;
       runBackup({ silent: true });
     }, AUTO_BACKUP_DELAY_MS);
   }
 
+  async function runTestConnection() {
+    if (webdavBusy) {
+      toast(L('WebDAV 正在同步中，请稍候…', 'WebDAV sync in progress...'), 'info');
+      return;
+    }
+    const cfg = loadWebdavConfig({ gmStorage });
+    if (!cfg.base) {
+      toast(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'), 'err');
+      return;
+    }
+
+    webdavBusy = true;
+    setWebdavButtonsDisabled(true);
+    try {
+      await testWebdavConnection({ cfg }, { gmStorage });
+      toast(L('WebDAV 连接正常。', 'WebDAV connection succeeded.'), 'ok');
+    } catch (err) {
+      if (err && err.code === 'INSECURE_LAN') {
+        const allow = confirm(
+          L(
+            '检测到局域网 HTTP 地址（账号密码将明文传输）。确认允许此地址并继续测试吗？',
+            'Private LAN HTTP URL detected (credentials sent in plaintext). Allow and continue?'
+          )
+        );
+        if (allow) {
+          saveWebdavConfig(Object.assign({}, cfg, { allowInsecureLan: true }), { gmStorage });
+          webdavBusy = false;
+          setWebdavButtonsDisabled(false);
+          return await runTestConnection();
+        }
+      }
+      toast(L('连接失败：', 'Connection failed: ') + (err?.message || String(err)), 'err');
+    } finally {
+      webdavBusy = false;
+      setWebdavButtonsDisabled(false);
+    }
+  }
+
   async function runBackup({ silent = false, force = false } = {}) {
     if (webdavBusy) {
-      if (!silent) toast(L('WebDAV 正在同步中，请稍候…', 'WebDAV sync in progress...'), false);
+      if (!silent) toast(L('WebDAV 正在同步中，请稍候…', 'WebDAV sync in progress...'), 'info');
       return;
     }
 
     // 备份前先同步磁盘最新规则，防止陈旧闭包击穿跨 Tab 共享的 lastSyncedHash
     syncRulesFromStorage();
-    let cfg = loadWebdavConfig({ storage, gmStorage });
+    const cfg = loadWebdavConfig({ gmStorage });
     if (!cfg.base) {
-      if (!silent) toast(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'), true);
+      if (!silent) toast(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'), 'err');
       return;
     }
     if (rulesList.length === 0 && !force) {
@@ -340,7 +366,7 @@ export function createXBlockModule() {
     try {
       const result = await backupRulesToWebdav(
         { cfg, localRules: rulesList, silent, force },
-        { storage, gmStorage }
+        { gmStorage }
       );
 
       if (result.status === 'skipped-empty') return;
@@ -348,38 +374,51 @@ export function createXBlockModule() {
       if (result.status === 'conflict') {
         const addedCount = result.remoteOnly.length;
         if (hostApi?.showBanner) {
-          hostApi.showBanner({
-            id: 'xb-cloud-conflict',
+          const bannerEl = hostApi.showBanner(MODULE_ID, {
+            id: BANNER_CONFLICT_ID,
+            tone: 'warn',
             text: L(
-              `云端备份已变更，包含 ${addedCount} 条本地没有的新规则。为防误覆写，请选择处理方式：`,
-              `Cloud backup changed with ${addedCount} rule(s) missing locally. Choose how to sync:`
+              `云端备份包含 ${addedCount} 条本地没有的新规则，为防误覆盖请选择处理方式。`,
+              `Cloud backup contains ${addedCount} rule(s) missing locally. Choose how to sync.`
             ),
             primaryLabel: L('合并后上传', 'Merge & Upload'),
-            secondaryLabel: L('强制覆盖云端', 'Force Overwrite'),
+            ghostLabel: L('覆盖云端', 'Overwrite'),
             onPrimary: () => {
+              hostApi?.clearBanner?.(MODULE_ID, BANNER_CONFLICT_ID);
               const merged = mutateRules({ add: result.remoteRules });
-              if (menuBody) renderRuleTabsAndList();
+              if (paneRoot) renderRuleList();
               scanAndHideTweets();
-              toast(L(`已合并 ${merged.added} 条规则，正在上传…`, `Merged ${merged.added} rules, uploading...`), false);
+              toast(L(`已合并 ${merged.added} 条规则，正在上传…`, `Merged ${merged.added} rules, uploading...`), 'info');
               runBackup({ silent: false, force: true });
             },
-            onSecondary: () => {
+            onGhost: () => {
+              hostApi?.clearBanner?.(MODULE_ID, BANNER_CONFLICT_ID);
               runBackup({ silent: false, force: true });
             }
           });
+          if (!silent) {
+            bannerEl?.scrollIntoView?.({ block: 'nearest' });
+            toast(
+              L(
+                `云端有 ${addedCount} 条新规则，请在面板顶部确认同步方式。`,
+                `Cloud has ${addedCount} new rule(s). Review sync options at the top.`
+              ),
+              'warn'
+            );
+          }
         } else if (!silent) {
           toast(
             L(`云端存在 ${addedCount} 条新增规则，已中止覆盖。`, `Cloud has ${addedCount} new rules; overwrite aborted.`),
-            true
+            'warn'
           );
         }
         return;
       }
 
-      hostApi?.clearBanner?.('xb-cloud-conflict');
+      hostApi?.clearBanner?.(MODULE_ID, BANNER_CONFLICT_ID);
       toast(
-        silent ? L('☁ 已自动备份', '☁ Synced to WebDAV') : L('已备份到 WebDAV。', 'Backed up to WebDAV.'),
-        false
+        silent ? L('已自动备份到 WebDAV。', 'Auto-synced to WebDAV.') : L('已备份到 WebDAV。', 'Backed up to WebDAV.'),
+        'ok'
       );
     } catch (err) {
       if (err && err.code === 'INSECURE_LAN' && !silent) {
@@ -390,7 +429,7 @@ export function createXBlockModule() {
           )
         );
         if (allow) {
-          saveWebdavConfig(Object.assign({}, cfg, { allowInsecureLan: true }), { storage, gmStorage });
+          saveWebdavConfig(Object.assign({}, cfg, { allowInsecureLan: true }), { gmStorage });
           webdavBusy = false;
           setWebdavButtonsDisabled(false);
           return await runBackup({ silent, force });
@@ -398,10 +437,9 @@ export function createXBlockModule() {
       }
       toast(
         silent
-          ? L('自动备份失败', 'Auto-sync failed')
+          ? L('自动备份失败。', 'Auto-sync failed.')
           : L('备份失败：', 'Backup failed: ') + (err?.message || String(err)),
-        true,
-        3200
+        'err'
       );
     } finally {
       webdavBusy = false;
@@ -411,18 +449,18 @@ export function createXBlockModule() {
 
   async function runRestore() {
     if (webdavBusy) {
-      toast(L('WebDAV 正在同步中，请稍候…', 'WebDAV sync in progress...'), false);
+      toast(L('WebDAV 正在同步中，请稍候…', 'WebDAV sync in progress...'), 'info');
       return;
     }
 
-    const cfg = loadWebdavConfig({ storage, gmStorage });
+    const cfg = loadWebdavConfig({ gmStorage });
     if (!cfg.base) {
-      toast(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'), true);
+      toast(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'), 'err');
       return;
     }
     const ok = confirm(
       L(
-        '将用云端备份覆盖当前规则清单，本地未备份过的改动会丢失，确定要继续吗？',
+        '将用云端备份覆盖当前规则清单，本地未备份的改动会丢失，确定继续吗？',
         'Overwrite local rules with cloud backup? Unsaved local changes will be lost.'
       )
     );
@@ -431,12 +469,14 @@ export function createXBlockModule() {
     webdavBusy = true;
     setWebdavButtonsDisabled(true);
     try {
-      const { rules } = await restoreRulesFromWebdav({ cfg }, { storage, gmStorage });
+      const { rules } = await restoreRulesFromWebdav({ cfg }, { gmStorage });
       replaceRulesFromCloud(rules);
-      if (menuBody) renderRuleTabsAndList();
+      if (paneRoot) renderRuleList();
       unhideAll();
       scanAndHideTweets();
-      toast(L('已从 WebDAV 恢复。', 'Restored from WebDAV.'), false);
+      hostApi?.clearBanner?.(MODULE_ID, BANNER_UPDATE_ID);
+      hostApi?.clearBanner?.(MODULE_ID, BANNER_CONFLICT_ID);
+      toast(L('已从 WebDAV 恢复规则。', 'Restored rules from WebDAV.'), 'ok');
     } catch (err) {
       if (err && err.code === 'INSECURE_LAN') {
         const allow = confirm(
@@ -446,13 +486,13 @@ export function createXBlockModule() {
           )
         );
         if (allow) {
-          saveWebdavConfig(Object.assign({}, cfg, { allowInsecureLan: true }), { storage, gmStorage });
+          saveWebdavConfig(Object.assign({}, cfg, { allowInsecureLan: true }), { gmStorage });
           webdavBusy = false;
           setWebdavButtonsDisabled(false);
           return await runRestore();
         }
       }
-      toast(L('恢复失败：', 'Restore failed: ') + (err?.message || String(err)), true, 3200);
+      toast(L('恢复失败：', 'Restore failed: ') + (err?.message || String(err)), 'err');
     } finally {
       webdavBusy = false;
       setWebdavButtonsDisabled(false);
@@ -461,59 +501,65 @@ export function createXBlockModule() {
 
   function checkCloudForUpdates() {
     if (!enabled) return;
-    const cfg = loadWebdavConfig({ storage, gmStorage });
+    const cfg = loadWebdavConfig({ gmStorage });
     if (!cfg.base) return;
-
-    const parsedLast = Number.parseInt(storage.get(STORAGE_KEYS.XB_WEBDAV_CHECK, '0'), 10);
-    const last = Number.isFinite(parsedLast) ? parsedLast : 0;
-    if (Date.now() - last < CLOUD_CHECK_INTERVAL) return;
+    if (Date.now() - lastCloudCheckAt < CLOUD_CHECK_INTERVAL) return;
 
     checkCloudRulesUpdate(
       { cfg, localRules: rulesList, dismissedHash: dismissedCloudHash },
-      { storage, gmStorage }
+      { gmStorage }
     )
       .then((res) => {
-        storage.set(STORAGE_KEYS.XB_WEBDAV_CHECK, String(Date.now()));
+        lastCloudCheckAt = Date.now();
+        schedulePersistStats();
         if (!enabled || !res.hasUpdate) return;
-        hostApi?.showBanner?.({
-          id: 'xb-cloud-update',
+        hostApi?.showBanner?.(MODULE_ID, {
+          id: BANNER_UPDATE_ID,
+          tone: 'info',
           text: L(
-            `云端备份有 ${res.remoteOnly.length} 条本地未包含的新规则（云端共 ${res.remoteRules.length} 条 / 本地 ${rulesList.length} 条）。`,
+            `云端有 ${res.remoteOnly.length} 条新规则（云端共 ${res.remoteRules.length} 条 / 本地 ${rulesList.length} 条）。`,
             `Cloud backup has ${res.remoteOnly.length} new rule(s) (cloud: ${res.remoteRules.length}, local: ${rulesList.length}).`
           ),
           primaryLabel: L('合并到本地', 'Merge'),
-          secondaryLabel: L('忽略', 'Ignore'),
+          ghostLabel: L('忽略', 'Ignore'),
           onPrimary: () => {
+            hostApi?.clearBanner?.(MODULE_ID, BANNER_UPDATE_ID);
             const merged = mutateRules({ add: res.remoteRules });
             if (res.remoteHash) {
-              const latestCfg = loadWebdavConfig({ storage, gmStorage });
+              const latestCfg = loadWebdavConfig({ gmStorage });
               if (latestCfg.base === cfg.base) {
                 saveWebdavConfig(
                   Object.assign({}, latestCfg, { lastSyncedHash: res.remoteHash }),
-                  { storage, gmStorage }
+                  { gmStorage }
                 );
               }
             }
-            if (menuBody) renderRuleTabsAndList();
+            if (paneRoot) renderRuleList();
             scanAndHideTweets();
-            toast(L(`已合并 ${merged.added} 条新规则`, `Merged ${merged.added} new rules`), false);
+            toast(L(`已合并 ${merged.added} 条新规则。`, `Merged ${merged.added} new rules.`), 'ok');
           },
-          onSecondary: () => {
+          onGhost: () => {
             dismissedCloudHash = res.remoteHash || '';
+            hostApi?.clearBanner?.(MODULE_ID, BANNER_UPDATE_ID);
           }
         });
       })
       .catch(() => {
-        storage.set(STORAGE_KEYS.XB_WEBDAV_CHECK, String(Date.now()));
+        lastCloudCheckAt = Date.now();
+        schedulePersistStats();
       });
   }
 
   function attachQuickBlockButton(article, dnInfo) {
-    if (!dnInfo || !dnInfo.host || dnInfo.host.querySelector('.xtk-qb-btn')) return;
-    const qb = document.createElement('span');
-    qb.className = 'xtk-qb-btn';
-    qb.title = L('一键屏蔽此昵称关键词', 'Filter this display name');
-    const svg = createSvgEl('block', document);
+    if (!dnInfo || !dnInfo.host || dnInfo.host.querySelector(`.${QB_CLASS}`)) return;
+    const doc = dnInfo.host.ownerDocument || document;
+    const qb = doc.createElement('button');
+    qb.type = 'button';
+    qb.className = QB_CLASS;
+    const label = L('一键屏蔽此用户名', 'Filter this display name');
+    qb.title = label;
+    qb.setAttribute('aria-label', label);
+    const svg = createSvgEl('quickBlock', doc);
     if (svg) qb.appendChild(svg);
 
     const stop = (e) => {
@@ -528,20 +574,20 @@ export function createXBlockModule() {
       const latest = extractDisplayName(article);
       const displayName = latest?.name?.trim() || '';
       if (!displayName) {
-        toast(L('未能提取到有效昵称', 'Could not extract display name'), true);
+        toast(L('未能提取到有效用户名。', 'Could not extract display name.'), 'err');
         return;
       }
 
       const validated = normalizeAndValidateRule({ type: 'name', value: displayName });
       if (!validated.ok) {
-        toast(formatRuleError(validated.error), true);
+        toast(formatRuleError(validated.error), 'err');
         return;
       }
 
       if (isShortDisplayName(validated.value)) {
         const confirmed = confirm(
           L(
-            `昵称「${validated.value}」仅有 1 个字符，屏蔽后可能误伤大量无关推文，确定要添加吗？`,
+            `用户名「${validated.value}」仅有 1 个字符，屏蔽后可能误伤大量无关帖子，确定要添加吗？`,
             `Display name "${validated.value}" is only 1 character and may hide many unrelated posts. Add anyway?`
           )
         );
@@ -550,15 +596,15 @@ export function createXBlockModule() {
 
       const res = mutateRules({ add: [{ type: 'name', value: validated.value }] });
       if (res.added > 0) {
-        if (menuBody) renderRuleTabsAndList();
+        if (paneRoot) renderRuleList();
         scheduleAutoBackup();
       }
       scanAndHideTweets();
       toast(
         res.added === 0
-          ? L(`「${validated.value}」已在屏蔽列表中`, `"${validated.value}" is already filtered`)
-          : L(`已屏蔽昵称含「${validated.value}」的内容`, `Filtered "${validated.value}"`),
-        false
+          ? L(`「${validated.value}」已在屏蔽列表中。`, `"${validated.value}" is already filtered.`)
+          : L(`已屏蔽用户「${validated.value}」。`, `Filtered "${validated.value}".`),
+        res.added === 0 ? 'info' : 'ok'
       );
     });
     dnInfo.host.appendChild(qb);
@@ -567,12 +613,12 @@ export function createXBlockModule() {
   function scanAndHideTweets() {
     if (!enabled || typeof document === 'undefined') return;
 
-    // 清理被虚拟列表复用为非推文槽位的外层残留 .xtk-hide-xb
-    const hiddenEls = document.querySelectorAll('.xtk-hide-xb');
+    // 双向清理：移除被虚拟列表复用为非推文槽位的外层残留 .xtb-hide-filter
+    const hiddenEls = document.querySelectorAll(`.${HIDE_CLASS}`);
     for (let i = 0; i < hiddenEls.length; i += 1) {
       const el = hiddenEls[i];
       if (!el.matches?.('article') && !el.querySelector?.('article')) {
-        el.classList.remove('xtk-hide-xb');
+        el.classList.remove(HIDE_CLASS);
       }
     }
 
@@ -590,7 +636,7 @@ export function createXBlockModule() {
       }
 
       if (rulesList.length === 0) {
-        container.classList.remove('xtk-hide-xb');
+        container.classList.remove(HIDE_CLASS);
         articleCache.set(article, { ver: rulesVersion, sig: '' });
         continue;
       }
@@ -606,19 +652,19 @@ export function createXBlockModule() {
       articleCache.set(article, { ver: rulesVersion, sig });
 
       if (shouldHide) {
-        if (!container.classList.contains('xtk-hide-xb')) {
-          container.classList.add('xtk-hide-xb');
+        if (!container.classList.contains(HIDE_CLASS)) {
+          container.classList.add(HIDE_CLASS);
           countOnce(article);
         }
       } else {
-        container.classList.remove('xtk-hide-xb');
+        container.classList.remove(HIDE_CLASS);
       }
     }
   }
 
   function isQbMutationNode(node) {
     if (!node || node.nodeType !== 1) return false;
-    return Boolean(node.classList?.contains('xtk-qb-btn') || node.closest?.('.xtk-qb-btn'));
+    return Boolean(node.classList?.contains(QB_CLASS) || node.closest?.(`.${QB_CLASS}`));
   }
 
   function isOnlyOwnQbMutation(m) {
@@ -696,291 +742,409 @@ export function createXBlockModule() {
     }
   }
 
-  function updateCounterUI() {
-    if (!counterEl) return;
-    counterEl.textContent = '';
-    const total = getCumulativeCount();
-    if (isZh()) {
-      counterEl.append(
-        document.createTextNode('本次已拦截: '),
-        createBoldText(hiddenCountSession),
-        document.createTextNode(' 条 \u00A0|\u00A0 累计总拦截: '),
-        createBoldText(total),
-        document.createTextNode(' 条')
-      );
-    } else {
-      counterEl.append(
-        document.createTextNode('Session: '),
-        createBoldText(hiddenCountSession),
-        document.createTextNode(' \u00A0|\u00A0 Total hidden: '),
-        createBoldText(total)
-      );
-    }
-  }
-
-  function createBoldText(val) {
-    const b = document.createElement('b');
-    b.textContent = String(val);
-    return b;
-  }
-
-  function renderRuleTabsAndList() {
-    if (!menuBody) return;
-    const q = (r) => menuBody.querySelector(`[data-r="${r}"]`);
-    const listContainer = q('list');
-    const tabNameEl = q('tab-name');
-    const tabContentEl = q('tab-content');
-    if (!listContainer || !tabNameEl || !tabContentEl) return;
-
-    const nameCount = rulesList.filter((r) => r.type === 'name').length;
-    const contentCount = rulesList.filter((r) => r.type === 'content').length;
-    tabNameEl.textContent = `${L('昵称规则', 'Names')} (${nameCount})`;
-    tabContentEl.textContent = `${L('正文规则', 'Posts')} (${contentCount})`;
-    tabNameEl.classList.toggle('active', activeTab === 'name');
-    tabContentEl.classList.toggle('active', activeTab === 'content');
-
-    listContainer.textContent = '';
-    const lowerQuery = searchQuery.toLowerCase();
-    const filteredRules = rulesList.filter(
-      (r) => r.type === activeTab && r.value.toLowerCase().includes(lowerQuery)
+  function updateCountLabel() {
+    if (!countEl) return;
+    countEl.textContent = L(
+      `共 ${rulesList.length} 条 · 已屏蔽 ${totalHiddenCount}`,
+      `${rulesList.length} rules · ${totalHiddenCount} hidden`
     );
-    if (filteredRules.length === 0) {
-      const emptyEl = document.createElement('div');
-      emptyEl.className = 'xtk-empty';
-      emptyEl.textContent = L('暂无匹配的规则', 'No matching rules');
-      listContainer.appendChild(emptyEl);
+  }
+
+  function ruleTypeLabel(displayType) {
+    if (displayType === 'regex') return L('正则', 'Regex');
+    if (displayType === 'user') return L('用户', 'User');
+    return L('词', 'Word');
+  }
+
+  function renderRuleList() {
+    if (!listEl || !emptyEl) return;
+    const doc = paneRoot?.ownerDocument || document;
+    updateCountLabel();
+
+    const filtered = activeFilter === 'all'
+      ? rulesList
+      : rulesList.filter((rule) => getRuleDisplayType(rule) === activeFilter);
+
+    listEl.textContent = '';
+
+    if (filtered.length === 0) {
+      listEl.hidden = true;
+      emptyEl.hidden = false;
+      emptyEl.textContent = rulesList.length === 0
+        ? L('暂无屏蔽规则，在上方添加或导入规则', 'No filter rules yet. Add or import rules above.')
+        : L('当前分类下暂无规则', 'No rules in this category.');
       return;
     }
 
-    filteredRules.forEach((rule) => {
-      const item = document.createElement('div');
-      item.className = 'xtk-li';
+    listEl.hidden = false;
+    emptyEl.hidden = true;
 
-      const textContainer = document.createElement('div');
-      textContainer.className = 'xtk-li-t';
-      if (isRegexRuleValue(rule.value)) {
-        const tag = document.createElement('span');
-        tag.className = 'xtk-tag-re';
-        tag.textContent = L('正则', 'Regex');
-        textContainer.appendChild(tag);
-      }
-      textContainer.appendChild(document.createTextNode(rule.value));
+    for (let i = 0; i < filtered.length; i += 1) {
+      const rule = filtered[i];
+      const displayType = getRuleDisplayType(rule);
 
-      const delBtn = document.createElement('span');
-      delBtn.className = 'xtk-li-del';
-      delBtn.textContent = L('删除', 'Remove');
-      delBtn.onclick = () => {
+      const li = doc.createElement('li');
+      li.className = 'xtb-rule';
+
+      const typeSpan = doc.createElement('span');
+      typeSpan.className = 'xtb-rule__type';
+      typeSpan.setAttribute('data-type', displayType);
+      typeSpan.textContent = ruleTypeLabel(displayType);
+
+      const textSpan = doc.createElement('span');
+      textSpan.className = 'xtb-rule__text';
+      textSpan.textContent = rule.value;
+      textSpan.title = rule.value;
+
+      const delBtn = doc.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'xtb-iconbtn xtb-rule__del';
+      delBtn.setAttribute('aria-label', L(`删除规则 ${rule.value}`, `Remove rule ${rule.value}`));
+      const closeIcon = createSvgEl('close', doc);
+      if (closeIcon) delBtn.appendChild(closeIcon);
+      delBtn.addEventListener('click', () => {
         mutateRules({ remove: [rule] });
-        renderRuleTabsAndList();
-        scanAndHideTweets();
+        renderRuleList();
+        if (enabled) {
+          unhideAll();
+          scanAndHideTweets();
+        }
         scheduleAutoBackup();
-      };
+      });
 
-      item.appendChild(textContainer);
-      item.appendChild(delBtn);
-      listContainer.appendChild(item);
-    });
+      li.appendChild(typeSpan);
+      li.appendChild(textSpan);
+      li.appendChild(delBtn);
+      listEl.appendChild(li);
+    }
   }
 
   function importRulesFromText(text) {
-    const incoming = parseImportText(text, activeTab);
+    const defaultType = activeFilter === 'user'
+      ? 'name'
+      : (activeFilter === 'regex' ? 'regex' : 'content');
+    const incoming = parseImportText(text, defaultType);
     if (incoming.length === 0) {
-      toast(L('没有识别到有效的规则，请检查粘贴的内容格式。', 'No valid rules found. Please check the format.'), true, 3000);
+      toast(L('未识别到有效规则，请检查格式。', 'No valid rules found. Please check the format.'), 'err');
       return false;
     }
     const result = mutateRules({ add: incoming });
-    scanAndHideTweets();
+    if (enabled) scanAndHideTweets();
     if (result.added > 0) scheduleAutoBackup();
 
     let msg = L(`导入完成：新增 ${result.added} 条`, `Imported: ${result.added} added`);
     if (result.skippedDup) msg += L(`，跳过重复 ${result.skippedDup} 条`, `, ${result.skippedDup} duplicates skipped`);
-    if (result.skippedInvalid) msg += L(`，跳过无效规则 ${result.skippedInvalid} 条`, `, ${result.skippedInvalid} invalid skipped`);
-    toast(msg + (isZh() ? '。' : '.'), result.added === 0 && result.skippedInvalid > 0, 3200);
+    if (result.skippedInvalid) msg += L(`，跳过无效 ${result.skippedInvalid} 条`, `, ${result.skippedInvalid} invalid skipped`);
+    const tone = result.added > 0 ? 'ok' : (result.skippedInvalid > 0 ? 'err' : 'info');
+    toast(msg + (isZh() ? '。' : '.'), tone);
     return result.added > 0 || result.skippedDup > 0;
   }
 
-  function buildMenu(body) {
-    menuBody = body;
-    const exportLabel = L('↓ 导出规则', '↓ Export');
-    body.innerHTML = `
-      <div class="xtk-xb-add">
-        <div class="xtk-addgroup">
-          <select class="xtk-select" data-r="type" title="${L('要屏蔽的内容类型', 'Target field')}">
-            <option value="name">${L('昵称', 'Name')}</option>
-            <option value="content">${L('正文', 'Post')}</option>
-          </select>
-          <input class="xtk-input" data-r="input" type="text" placeholder="${L('拦截词，支持 /正则/', 'Keyword or /regex/')}" autocomplete="off" spellcheck="false" />
-        </div>
-        <button class="xtk-btn xtk-btn-primary xtk-addbtn" data-r="add" type="button">${L('添加', 'Add')}</button>
-      </div>
-      <div class="xtk-counter" data-r="counter"></div>
-      <div class="xtk-box">
-        <div class="xtk-tabs">
-          <div class="xtk-tab" data-r="tab-name">${L('昵称规则', 'Names')}</div>
-          <div class="xtk-tab" data-r="tab-content">${L('正文规则', 'Posts')}</div>
-        </div>
-        <div class="xtk-search"><input class="xtk-input xtk-input-sm" data-r="search" type="text" placeholder="${L('搜索当前列表中的规则...', 'Filter rules...')}" autocomplete="off" spellcheck="false" /></div>
-        <div class="xtk-list" data-r="list"></div>
-      </div>
-      <div class="xtk-links">
-        <span class="xtk-link" data-r="export">${exportLabel}</span>
-        <span class="xtk-link" data-r="import-toggle">${L('↑ 导入规则', '↑ Import')}</span>
-        <span class="xtk-link xtk-link-danger" data-r="reset">${L('↺ 恢复默认', '↺ Reset')}</span>
-      </div>
-      <div data-r="import-box" style="display:none; margin-top:8px;">
-        <textarea class="xtk-input xtk-textarea" data-r="import-text" placeholder="${L('粘贴规则，每行一个词；也支持粘贴导出的 JSON', 'One keyword or /regex/ per line, or JSON')}"></textarea>
-        <div class="xtk-btnrow">
-          <button class="xtk-btn xtk-btn-primary xtk-btn-flex" data-r="import-confirm" type="button">${L('确认导入', 'Import')}</button>
-          <button class="xtk-btn xtk-btn-ghost xtk-btn-flex" data-r="import-cancel" type="button">${L('取消', 'Cancel')}</button>
-        </div>
-      </div>
-      <div class="xtk-links">
-        <span class="xtk-link" data-r="webdav-toggle">${L('☁ WebDAV 备份', '☁ WebDAV Sync')}</span>
-        <span class="xtk-link xtk-link-primary" data-r="feedback">${L('💬 反馈问题', '💬 Feedback')}</span>
-      </div>
-      <div data-r="webdav-box" style="display:none; margin-top:8px;">
-        <input class="xtk-input xtk-input-sm" data-r="webdav-base" type="text" placeholder="${L('WebDAV 根地址，如 https://dav.example.com/', 'WebDAV URL, e.g. https://dav.example.com/')}" autocomplete="off" />
-        <div class="xtk-btnrow" style="margin:6px 0;">
-          <input class="xtk-input xtk-input-sm" data-r="webdav-user" type="text" placeholder="${L('用户名', 'Username')}" autocomplete="off" />
-          <input class="xtk-input xtk-input-sm" data-r="webdav-pass" type="password" placeholder="${L('密码', 'Password')}" autocomplete="new-password" />
-        </div>
-        <div class="xtk-btnrow">
-          <button class="xtk-btn xtk-btn-primary xtk-btn-flex" data-r="webdav-backup" type="button">${L('备份到云端', 'Backup')}</button>
-          <button class="xtk-btn xtk-btn-ghost xtk-btn-flex" data-r="webdav-restore" type="button">${L('从云端恢复', 'Restore')}</button>
-        </div>
-        <label class="xtk-check"><input data-r="webdav-auto" type="checkbox" /> ${L('停止编辑 1 分钟后自动备份到云端', 'Auto-sync 1 min after editing')}</label>
-      </div>
-    `;
+  function buildPane(paneBody) {
+    for (let i = 0; i < ownPaneNodes.length; i += 1) {
+      const node = ownPaneNodes[i];
+      if (node.parentNode === paneBody) paneBody.removeChild(node);
+    }
+    ownPaneNodes = [];
+    paneRoot = paneBody;
+    webdavActionButtons = [];
+    const doc = paneBody.ownerDocument || document;
 
-    const q = (r) => body.querySelector(`[data-r="${r}"]`);
-    counterEl = q('counter');
-    q('search').value = searchQuery;
-    renderRuleTabsAndList();
-    updateCounterUI();
+    // 1. 主规则区：组合添加 + 筛选与计数 + 规则列表（严禁清空 paneBody，以免删掉 shell 的 .xtb-pane__head）
+    const rulesSection = buildSection(paneBody);
+    ownPaneNodes.push(rulesSection);
 
-    q('tab-name').onclick = () => {
-      activeTab = 'name';
-      renderRuleTabsAndList();
-    };
-    q('tab-content').onclick = () => {
-      activeTab = 'content';
-      renderRuleTabsAndList();
-    };
-    q('search').addEventListener('input', (e) => {
-      searchQuery = e.target.value.trim();
-      renderRuleTabsAndList();
+    const fieldEl = doc.createElement('div');
+    fieldEl.className = 'xtb-field';
+
+    const groupEl = doc.createElement('div');
+    groupEl.className = 'xtb-field__group';
+
+    const typeSelect = doc.createElement('select');
+    typeSelect.className = 'xtb-select';
+    typeSelect.setAttribute('aria-label', L('规则类型', 'Rule type'));
+    const selectOpts = [
+      { value: 'text', label: L('关键词', 'Keyword') },
+      { value: 'regex', label: L('正则', 'Regex') },
+      { value: 'user', label: L('用户名', 'Username') }
+    ];
+    for (const opt of selectOpts) {
+      const o = doc.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      typeSelect.appendChild(o);
+    }
+
+    const ruleInput = doc.createElement('input');
+    ruleInput.className = 'xtb-input';
+    ruleInput.type = 'text';
+    ruleInput.autocomplete = 'off';
+    ruleInput.spellcheck = false;
+    ruleInput.setAttribute('aria-label', L('规则内容', 'Rule value'));
+
+    function syncInputPlaceholder() {
+      if (typeSelect.value === 'regex') {
+        ruleInput.placeholder = L('输入正则表达式，如 广告|推广', 'Enter regex pattern, e.g. spam|promo');
+      } else if (typeSelect.value === 'user') {
+        ruleInput.placeholder = L('输入用户名或 @handle', 'Enter username or @handle');
+      } else {
+        ruleInput.placeholder = L('输入要屏蔽的关键词', 'Enter keyword to filter');
+      }
+    }
+    syncInputPlaceholder();
+    typeSelect.addEventListener('change', syncInputPlaceholder);
+
+    const addBtn = doc.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'xtb-btn xtb-btn--primary';
+    addBtn.textContent = L('添加', 'Add');
+
+    groupEl.appendChild(typeSelect);
+    groupEl.appendChild(ruleInput);
+    fieldEl.appendChild(groupEl);
+    fieldEl.appendChild(addBtn);
+    rulesSection.appendChild(fieldEl);
+
+    const metaEl = doc.createElement('div');
+    metaEl.className = 'xtb-rules__meta';
+
+    segControl = buildSegmented(metaEl, {
+      ariaLabel: L('按类型筛选规则', 'Filter rules by type'),
+      value: activeFilter,
+      options: [
+        { label: L('全部', 'All'), value: 'all' },
+        { label: L('关键词', 'Keyword'), value: 'text' },
+        { label: L('正则', 'Regex'), value: 'regex' },
+        { label: L('用户', 'User'), value: 'user' }
+      ],
+      onChange: (next) => {
+        activeFilter = next;
+        renderRuleList();
+      },
+      doc
     });
 
-    q('add').onclick = () => {
-      const input = q('input');
-      const typeSelect = q('type');
-      const raw = input.value;
-      const type = typeSelect.value;
+    countEl = doc.createElement('span');
+    countEl.className = 'xtb-rules__count';
+    metaEl.appendChild(countEl);
+    rulesSection.appendChild(metaEl);
+
+    listEl = doc.createElement('ul');
+    listEl.className = 'xtb-rules';
+    rulesSection.appendChild(listEl);
+
+    emptyEl = doc.createElement('div');
+    emptyEl.className = 'xtb-empty';
+    rulesSection.appendChild(emptyEl);
+
+    function handleAdd() {
+      const raw = ruleInput.value;
       if (!raw.trim()) return;
 
-      const validated = normalizeAndValidateRule({ type, value: raw });
+      const selectedKind = typeSelect.value;
+      const validated = normalizeAndValidateRule({ type: selectedKind, value: raw });
       if (!validated.ok) {
-        toast(formatRuleError(validated.error), true, 3000);
+        toast(formatRuleError(validated.error), 'err');
         return;
       }
 
-      const res = mutateRules({ add: [{ type, value: validated.value }] });
-      if (res.added > 0) {
-        if (activeTab !== type) activeTab = type;
-        q('search').value = '';
-        searchQuery = '';
-        renderRuleTabsAndList();
-        scanAndHideTweets();
-        scheduleAutoBackup();
-      } else {
-        toast(L(`「${validated.value}」已在屏蔽列表中`, `"${validated.value}" is already filtered`), false);
+      if (validated.type === 'name' && !validated.isRegex && isShortDisplayName(validated.value)) {
+        const confirmed = confirm(
+          L(
+            `用户名「${validated.value}」仅有 1 个字符，屏蔽后可能误伤大量无关帖子，确定要添加吗？`,
+            `Display name "${validated.value}" is only 1 character and may hide many unrelated posts. Add anyway?`
+          )
+        );
+        if (!confirmed) return;
       }
-      input.value = '';
-    };
 
-    q('input').addEventListener('keydown', (e) => {
+      const nextRule = { type: validated.type, value: validated.value };
+      const res = mutateRules({ add: [nextRule] });
+      if (res.added > 0) {
+        const displayType = getRuleDisplayType(nextRule);
+        if (activeFilter !== 'all' && activeFilter !== displayType) {
+          activeFilter = displayType;
+          segControl?.setValue(activeFilter);
+        }
+        renderRuleList();
+        if (enabled) scanAndHideTweets();
+        scheduleAutoBackup();
+        toast(L('已添加规则。', 'Rule added.'), 'ok');
+      } else {
+        toast(L(`「${validated.value}」已在屏蔽列表中。`, `"${validated.value}" is already filtered.`), 'info');
+      }
+      ruleInput.value = '';
+    }
+
+    addBtn.addEventListener('click', handleAdd);
+    ruleInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
-        q('add').click();
+        handleAdd();
       }
     });
 
-    q('reset').onclick = () => {
-      const ok = confirm(
-        L(
-          '将恢复为脚本自带的默认规则清单，确定继续吗？',
-          'Reset and clear all filter rules? This will remove every custom rule.'
-        )
-      );
-      if (!ok) return;
-      // 恢复默认绝不触发 scheduleAutoBackup，防止误清云端备份
-      resetToDefaults();
-      if (activeTab !== 'name') activeTab = 'name';
-      searchQuery = '';
-      q('search').value = '';
-      renderRuleTabsAndList();
-      scanAndHideTweets();
-      toast(L('已恢复默认规则', 'Rules reset'), false);
-    };
+    // 2. 底部操作行（无第二个 --primary）
+    const actionsRow = doc.createElement('div');
+    actionsRow.className = 'xtb-actions';
 
-    const exportLink = q('export');
-    exportLink.onclick = () => {
-      syncRulesFromStorage();
-      if (menuBody) renderRuleTabsAndList();
-      const text = JSON.stringify(rulesList);
-      copyToClipboard(text)
-        .then(() => {
-          exportLink.textContent = L('已复制 ✓', 'Copied ✓');
-          setTimeout(() => {
-            exportLink.textContent = exportLabel;
-          }, 1500);
-        })
-        .catch(() => {
-          prompt(L('自动复制失败，请手动复制：', 'Copy manually:'), text);
-        });
-    };
+    const exportBtn = doc.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className = 'xtb-btn xtb-btn--ghost xtb-btn--sm xtb-actions__lead';
+    exportBtn.textContent = L('导出规则', 'Export');
 
-    const importBox = q('import-box');
-    const importTextarea = q('import-text');
-    q('import-toggle').onclick = () => {
-      const showing = importBox.style.display !== 'none';
-      importBox.style.display = showing ? 'none' : 'block';
-      if (!showing) importTextarea.focus();
-    };
-    q('import-cancel').onclick = () => {
-      importBox.style.display = 'none';
-      importTextarea.value = '';
-    };
-    q('import-confirm').onclick = () => {
-      const ok = importRulesFromText(importTextarea.value);
-      if (ok) {
-        importTextarea.value = '';
-        importBox.style.display = 'none';
-        renderRuleTabsAndList();
+    const importToggleBtn = doc.createElement('button');
+    importToggleBtn.type = 'button';
+    importToggleBtn.className = 'xtb-btn xtb-btn--secondary xtb-btn--sm';
+    importToggleBtn.textContent = L('导入规则', 'Import');
+    importToggleBtn.setAttribute('aria-expanded', 'false');
+
+    const webdavToggleBtn = doc.createElement('button');
+    webdavToggleBtn.type = 'button';
+    webdavToggleBtn.className = 'xtb-btn xtb-btn--secondary xtb-btn--sm';
+    webdavToggleBtn.textContent = L('WebDAV 同步', 'WebDAV');
+    webdavToggleBtn.setAttribute('aria-expanded', 'false');
+
+    const clearBtn = doc.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'xtb-btn xtb-btn--danger xtb-btn--sm';
+    clearBtn.textContent = L('清空规则', 'Clear');
+
+    actionsRow.appendChild(exportBtn);
+    actionsRow.appendChild(importToggleBtn);
+    actionsRow.appendChild(webdavToggleBtn);
+    actionsRow.appendChild(clearBtn);
+    paneBody.appendChild(actionsRow);
+    ownPaneNodes.push(actionsRow);
+
+    // 3. 折叠式批量导入分区
+    const importSection = buildSection(paneBody, L('批量导入规则', 'Import Rules'));
+    importSection.hidden = true;
+    ownPaneNodes.push(importSection);
+
+    const importTextarea = doc.createElement('textarea');
+    importTextarea.className = 'xtb-input';
+    importTextarea.rows = 4;
+    importTextarea.style.cssText = 'width:100%;height:auto;min-height:88px;padding:8px 12px;resize:vertical;font:inherit;';
+    importTextarea.placeholder = L(
+      '每行输入一条关键词或 /正则/，也支持粘贴导出的 JSON 数组',
+      'One keyword or /regex/ per line, or paste an exported JSON array'
+    );
+    importTextarea.setAttribute('aria-label', L('导入规则内容', 'Rules to import'));
+    importSection.appendChild(importTextarea);
+
+    const importActions = doc.createElement('div');
+    importActions.className = 'xtb-actions';
+    importActions.style.borderTop = '0';
+    importActions.style.paddingTop = '12px';
+
+    const importCancelBtn = doc.createElement('button');
+    importCancelBtn.type = 'button';
+    importCancelBtn.className = 'xtb-btn xtb-btn--ghost xtb-btn--sm';
+    importCancelBtn.textContent = L('取消', 'Cancel');
+
+    const importConfirmBtn = doc.createElement('button');
+    importConfirmBtn.type = 'button';
+    importConfirmBtn.className = 'xtb-btn xtb-btn--secondary xtb-btn--sm';
+    importConfirmBtn.textContent = L('确认导入', 'Import');
+
+    importActions.appendChild(importCancelBtn);
+    importActions.appendChild(importConfirmBtn);
+    importSection.appendChild(importActions);
+
+    // 4. 折叠式 WebDAV 云同步分区
+    const webdavSection = buildSection(paneBody, L('WebDAV 云同步', 'WebDAV Sync'));
+    webdavSection.hidden = true;
+    ownPaneNodes.push(webdavSection);
+
+    const urlField = doc.createElement('div');
+    urlField.className = 'xtb-field';
+    const webdavBaseInput = doc.createElement('input');
+    webdavBaseInput.className = 'xtb-input';
+    webdavBaseInput.type = 'url';
+    webdavBaseInput.autocomplete = 'off';
+    webdavBaseInput.style.flex = '1';
+    webdavBaseInput.placeholder = L('WebDAV 根地址，如 https://dav.example.com/', 'WebDAV URL, e.g. https://dav.example.com/');
+    webdavBaseInput.setAttribute('aria-label', L('WebDAV 根地址', 'WebDAV Base URL'));
+    urlField.appendChild(webdavBaseInput);
+    webdavSection.appendChild(urlField);
+
+    const credField = doc.createElement('div');
+    credField.className = 'xtb-field';
+    credField.style.marginTop = '8px';
+
+    const webdavUserInput = doc.createElement('input');
+    webdavUserInput.className = 'xtb-input';
+    webdavUserInput.type = 'text';
+    webdavUserInput.autocomplete = 'off';
+    webdavUserInput.style.flex = '1';
+    webdavUserInput.placeholder = L('用户名', 'Username');
+    webdavUserInput.setAttribute('aria-label', L('WebDAV 用户名', 'WebDAV Username'));
+
+    const webdavPassInput = doc.createElement('input');
+    webdavPassInput.className = 'xtb-input';
+    webdavPassInput.type = 'password';
+    webdavPassInput.autocomplete = 'new-password';
+    webdavPassInput.style.flex = '1';
+    webdavPassInput.placeholder = L('密码或应用授权码', 'Password or app token');
+    webdavPassInput.setAttribute('aria-label', L('WebDAV 密码', 'WebDAV Password'));
+
+    credField.appendChild(webdavUserInput);
+    credField.appendChild(webdavPassInput);
+    webdavSection.appendChild(credField);
+
+    const savedCfg = loadWebdavConfig({ gmStorage });
+    webdavBaseInput.value = savedCfg.base || '';
+    webdavUserInput.value = savedCfg.username || '';
+    webdavPassInput.value = savedCfg.password || '';
+
+    const autoBackupRow = buildSwitchRow(webdavSection, {
+      label: L('自动备份到云端', 'Auto-backup to cloud'),
+      hint: L('停止编辑 1 分钟后自动同步', 'Sync 1 minute after editing stops'),
+      checked: Boolean(savedCfg.autoBackup),
+      onChange: () => {
+        persistWebdavCfg();
       }
-    };
+    });
 
-    q('feedback').onclick = () => {
-      const url = isZh()
-        ? 'https://greasyfork.org/zh-CN/scripts/587384'
-        : 'https://greasyfork.org/en/scripts/587384';
-      window.open(url, '_blank', 'noopener,noreferrer');
-    };
+    if (!gmStorage.available) {
+      const warnHint = doc.createElement('span');
+      warnHint.className = 'xtb-row__hint';
+      warnHint.textContent = L(
+        '当前环境不支持 GM 安全存储，WebDAV 配置无法持久保存，仅在本次页面有效。',
+        'GM storage unavailable: WebDAV settings cannot be persisted and apply to this session only.'
+      );
+      webdavSection.appendChild(warnHint);
+    }
 
-    const webdavBox = q('webdav-box');
-    const webdavBaseInput = q('webdav-base');
-    const webdavUserInput = q('webdav-user');
-    const webdavPassInput = q('webdav-pass');
-    const webdavAutoCheckbox = q('webdav-auto');
+    const webdavActions = doc.createElement('div');
+    webdavActions.className = 'xtb-actions';
+    webdavActions.style.borderTop = '0';
+    webdavActions.style.paddingTop = '12px';
 
-    const savedWebdavCfg = loadWebdavConfig({ storage, gmStorage });
-    webdavBaseInput.value = savedWebdavCfg.base || '';
-    webdavUserInput.value = savedWebdavCfg.username || '';
-    webdavPassInput.value = savedWebdavCfg.password || '';
-    webdavAutoCheckbox.checked = Boolean(savedWebdavCfg.autoBackup);
+    const testBtn = doc.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'xtb-btn xtb-btn--ghost xtb-btn--sm xtb-actions__lead';
+    testBtn.textContent = L('测试连接', 'Test');
+
+    const restoreBtn = doc.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'xtb-btn xtb-btn--secondary xtb-btn--sm';
+    restoreBtn.textContent = L('从云端恢复', 'Restore');
+
+    const backupBtn = doc.createElement('button');
+    backupBtn.type = 'button';
+    backupBtn.className = 'xtb-btn xtb-btn--secondary xtb-btn--sm';
+    backupBtn.textContent = L('备份到云端', 'Backup');
+
+    webdavActions.appendChild(testBtn);
+    webdavActions.appendChild(restoreBtn);
+    webdavActions.appendChild(backupBtn);
+    webdavSection.appendChild(webdavActions);
+    webdavActionButtons = [testBtn, restoreBtn, backupBtn];
 
     function persistWebdavCfg() {
-      const prev = loadWebdavConfig({ storage, gmStorage });
+      const prev = loadWebdavConfig({ gmStorage });
       const nextBase = webdavBaseInput.value.trim();
       const baseChanged = nextBase !== prev.base;
       const res = saveWebdavConfig(
@@ -988,21 +1152,20 @@ export function createXBlockModule() {
           base: nextBase,
           username: webdavUserInput.value.trim(),
           password: webdavPassInput.value,
-          autoBackup: webdavAutoCheckbox.checked,
+          autoBackup: autoBackupRow.input.checked,
           allowInsecureLan: baseChanged ? false : prev.allowInsecureLan,
           lastSyncedHash: baseChanged ? '' : prev.lastSyncedHash
         },
-        { storage, gmStorage }
+        { gmStorage }
       );
       if (res.ephemeral && !warnedEphemeral) {
         warnedEphemeral = true;
         toast(
           L(
-            '当前环境无安全 GM 存储，WebDAV 凭据仅暂存本次页面内存，刷新后需重填。',
-            'GM storage unavailable: WebDAV credentials are kept in memory only for this session.'
+            '当前环境无 GM 安全存储，WebDAV 凭据无法持久保存，刷新后需重填。',
+            'GM storage unavailable: WebDAV credentials cannot be persisted across reloads.'
           ),
-          true,
-          4000
+          'warn'
         );
       }
     }
@@ -1010,33 +1173,97 @@ export function createXBlockModule() {
     webdavBaseInput.addEventListener('change', persistWebdavCfg);
     webdavUserInput.addEventListener('change', persistWebdavCfg);
     webdavPassInput.addEventListener('change', persistWebdavCfg);
-    webdavAutoCheckbox.addEventListener('change', persistWebdavCfg);
 
-    q('webdav-toggle').onclick = () => {
-      const showing = webdavBox.style.display !== 'none';
-      webdavBox.style.display = showing ? 'none' : 'block';
-    };
-    q('webdav-backup').onclick = () => {
+    exportBtn.addEventListener('click', () => {
+      syncRulesFromStorage();
+      renderRuleList();
+      const text = JSON.stringify(rulesList);
+      copyToClipboard(text)
+        .then(() => {
+          toast(L('已复制规则 JSON 到剪贴板。', 'Rules JSON copied to clipboard.'), 'ok');
+        })
+        .catch(() => {
+          prompt(L('自动复制失败，请手动复制：', 'Copy manually:'), text);
+        });
+    });
+
+    importToggleBtn.addEventListener('click', () => {
+      const nextOpen = importSection.hidden;
+      importSection.hidden = !nextOpen;
+      importToggleBtn.setAttribute('aria-expanded', String(nextOpen));
+      if (nextOpen) importTextarea.focus();
+    });
+
+    importCancelBtn.addEventListener('click', () => {
+      importSection.hidden = true;
+      importToggleBtn.setAttribute('aria-expanded', 'false');
+      importTextarea.value = '';
+    });
+
+    importConfirmBtn.addEventListener('click', () => {
+      const ok = importRulesFromText(importTextarea.value);
+      if (ok) {
+        importTextarea.value = '';
+        importSection.hidden = true;
+        importToggleBtn.setAttribute('aria-expanded', 'false');
+        renderRuleList();
+      }
+    });
+
+    webdavToggleBtn.addEventListener('click', () => {
+      const nextOpen = webdavSection.hidden;
+      webdavSection.hidden = !nextOpen;
+      webdavToggleBtn.setAttribute('aria-expanded', String(nextOpen));
+      if (nextOpen) webdavBaseInput.focus();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      if (rulesList.length === 0) {
+        toast(L('当前没有可清空的规则。', 'No rules to clear.'), 'info');
+        return;
+      }
+      const ok = confirm(
+        L(
+          '将清空全部本地屏蔽规则，确定继续吗？',
+          'Clear all local filter rules? This cannot be undone.'
+        )
+      );
+      if (!ok) return;
+      // 清空规则绝不触发 scheduleAutoBackup，防止误清云端备份
+      clearAllRules();
+      activeFilter = 'all';
+      segControl?.setValue('all');
+      renderRuleList();
+      unhideAll();
+      if (enabled) scanAndHideTweets();
+      toast(L('已清空全部规则。', 'All rules cleared.'), 'ok');
+    });
+
+    testBtn.addEventListener('click', () => {
+      persistWebdavCfg();
+      runTestConnection();
+    });
+
+    backupBtn.addEventListener('click', () => {
       persistWebdavCfg();
       runBackup({ silent: false });
-    };
-    q('webdav-restore').onclick = () => {
+    });
+
+    restoreBtn.addEventListener('click', () => {
       persistWebdavCfg();
       runRestore();
-    };
+    });
+
     setWebdavButtonsDisabled(webdavBusy);
+    renderRuleList();
   }
 
   function setEnabled(v) {
     const next = Boolean(v);
     enabled = next;
-    storage.set(STORAGE_KEYS.XB_ENABLED, enabled ? '1' : '0');
+    storage.set(STORAGE_KEYS.FILTER_ENABLED, enabled ? '1' : '0');
 
     if (enabled) {
-      if (!defaultsPersisted) {
-        ensureRulesLoaded(true);
-        if (menuBody) renderRuleTabsAndList();
-      }
       if (started) {
         startObserver();
         checkCloudForUpdates();
@@ -1047,32 +1274,25 @@ export function createXBlockModule() {
         clearTimeout(autoBackupTimer);
         autoBackupTimer = null;
       }
-      if (persistCountedTimer) {
-        clearTimeout(persistCountedTimer);
-        persistCountedTimer = null;
-      }
+      flushStats();
       removeQuickBlockButtons();
-      hostApi?.clearBanner?.('xb-cloud-update');
-      hostApi?.clearBanner?.('xb-cloud-conflict');
+      hostApi?.clearBanner?.(MODULE_ID, BANNER_UPDATE_ID);
+      hostApi?.clearBanner?.(MODULE_ID, BANNER_CONFLICT_ID);
       unhideAll();
       articleCache = new WeakMap();
     }
   }
 
   function initEarly() {
-    injectStyle('xtk-xblock-style', XBLOCK_CSS);
-    // 在 document-start 无条件执行 WebDAV 凭据迁移与明文擦除（覆盖关闭态和 twitter.com 早期跳转）
-    loadWebdavConfig({ storage, gmStorage });
+    ensureHideStyles();
   }
 
   function init(host) {
     hostApi = host || null;
-    injectStyle('xtk-xblock-style', XBLOCK_CSS);
     ensureHideStyles();
 
-    // 禁用态初始化绝不落盘默认词库（懒落盘）
-    ensureRulesLoaded(enabled);
-    if (menuBody) renderRuleTabsAndList();
+    ensureRulesLoaded();
+    if (paneRoot) renderRuleList();
 
     started = true;
     if (!storageListenerBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -1112,30 +1332,32 @@ export function createXBlockModule() {
       clearTimeout(autoBackupTimer);
       autoBackupTimer = null;
     }
-    if (persistCountedTimer) {
-      clearTimeout(persistCountedTimer);
-      persistCountedTimer = null;
-    }
+    flushStats();
     removeQuickBlockButtons();
-    hostApi?.clearBanner?.('xb-cloud-update');
-    hostApi?.clearBanner?.('xb-cloud-conflict');
+    hostApi?.clearBanner?.(MODULE_ID, BANNER_UPDATE_ID);
+    hostApi?.clearBanner?.(MODULE_ID, BANNER_CONFLICT_ID);
     unhideAll();
     articleCache = new WeakMap();
   }
 
   return {
-    id: 'xblock',
+    id: MODULE_ID,
     get name() {
-      return L('关键词屏蔽', 'Word Filter');
+      return L('关键词屏蔽', 'Keyword Filter');
     },
-    icon: ICONS.block,
-    hasMenu: true,
+    get desc() {
+      return L(
+        '命中关键词、正则或用户名的帖子将被自动折叠。',
+        'Collapse posts matching your keywords, regex rules, or usernames.'
+      );
+    },
+    icon: 'block',
     isEnabled: () => enabled,
     setEnabled,
     initEarly,
     init,
     tick,
-    buildMenu,
+    buildPane,
     destroy
   };
 }

@@ -1,6 +1,6 @@
 {
-  "name": "x-neat-toolbox",
-  "version": "4.6.0-beta.2",
+  "name": "xtoolbox",
+  "version": "1.0.0",
   "type": "module",
   "private": true,
   "scripts": {

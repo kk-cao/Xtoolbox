@@ -1,56 +1,76 @@
 /* global unsafeWindow, exportFunction, GM_getValue, GM_setValue, GM_deleteValue */
 
 export const Z_INDEX = Object.freeze({
-  MN_FIXED_NAV: 40,
-  VW_ACTIVE_MEDIA: 1000,
-  VW_MODAL_SIDEBAR: 15000,
-  VW_MODAL_CONTROLS: 20000,
-  SM_HOVER_PREVIEW: 2147483630,
-  VW_TOOLBAR: 2147483640,
-  HUB_ROOT: 2147483645,
-  HUB_TOP_BTN: 1,
-  HUB_DOCK: 10,
-  HUB_PANEL: 20,
-  HUB_BANNER: 30,
-  HUB_TOAST: 40
+  FLOAT: 2147483600,
+  SM_HOVER_PREVIEW: 2147483635,
+  VIEWER_BAR: 2147483640,
+  MODAL: 2147483645,
+  TOAST: 2147483646
 });
 
 export const STORAGE_KEYS = Object.freeze({
-  HUB: 'x_toolkit_hub_v1',
-  ONBOARDED: 'x_neat_onboarded_v1',
-  XB_RULES: 'x_kw_local_filter_v4',
-  XB_TOTAL: 'x_kw_total_hidden_v1',
-  XB_DEFAULT_VER: 'x_kw_default_rules_version_v1',
-  XB_ENABLED: 'x_kw_module_enabled_v1',
-  XB_WEBDAV_LEGACY: 'x_kw_webdav_config_v1',
-  XB_WEBDAV_GM: 'x_kw_webdav_config_gm_v1',
-  XB_WEBDAV_CHECK: 'x_kw_webdav_last_check_v1',
-  XB_COUNTED: 'x_kw_counted_ids_v1',
-  VW_ENABLED: 'x_viewer_enabled_v1',
-  SM_STATE: 'x-short-media-v2',
-  MN_SETTINGS: 'x_minimal_settings_v1',
-  MN_ENABLED: 'x_minimal_enabled_v1'
+  UI_STATE: 'xtb_ui_v1',
+  MINIMAL_ENABLED: 'xtb_minimal_enabled_v1',
+  MINIMAL_SETTINGS: 'xtb_minimal_settings_v1',
+  MEDIA_STATE: 'xtb_media_v1',
+  VIEWER_ENABLED: 'xtb_viewer_enabled_v1',
+  FILTER_ENABLED: 'xtb_filter_enabled_v1',
+  FILTER_RULES: 'xtb_filter_rules_v1',
+  FILTER_STATS: 'xtb_filter_stats_v1'
 });
 
 export const GM_STORAGE_KEYS = Object.freeze({
-  XB_WEBDAV: STORAGE_KEYS.XB_WEBDAV_GM
+  WEBDAV_CONFIG: 'xtb_webdav_v1'
 });
+
+export const BRAND_MARK_SVG = [
+  '<svg class="xtb-mark" viewBox="0 0 24 24" aria-hidden="true">',
+  '  <rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/>',
+  '  <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><circle class="xtb-mark__dot" cx="17.25" cy="17.25" r="3.75"/>',
+  '</svg>'
+].join('\n');
 
 export const ICONS = Object.freeze({
-  x: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
-  block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-5.5 0-9.5-4.5-10.5-8 .68-2.37 2.1-4.44 4.05-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c5.5 0 9.5 4.5 10.5 8a12.4 12.4 0 0 1-1.67 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>',
-  viewer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L21 21"/><path d="M10.5 8v5M8 10.5h5"/></svg>',
-  minimal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M9.5 3.5v17"/></svg>',
-  short: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5l5 4 5-4" stroke-width="2.3"/><line x1="4" y1="12" x2="20" y2="12" stroke-width="2"/><path d="M7 18.5l5-4 5 4" stroke-width="2.3"/></svg>',
-  top: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>'
+  minimal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>',
+  media: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>',
+  viewer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>',
+  block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  scrollTop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  zoomOut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>',
+  zoomIn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  rotLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L3 10"/></svg>',
+  rotRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4v6h-6"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L21 10"/></svg>',
+  reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 15v5h-5M4 15v5h5M20 9V4h-5"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>',
+  quickBlock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>'
 });
 
-export function createSvgEl(svgOrKey, doc = typeof document !== 'undefined' ? document : null) {
-  if (!doc || !svgOrKey) return null;
-  const markup = Object.prototype.hasOwnProperty.call(ICONS, svgOrKey) ? ICONS[svgOrKey] : String(svgOrKey);
-  const tpl = doc.createElement('template');
+export function createSvgEl(svgStr, className, doc) {
+  let cls = '';
+  let targetDoc = doc;
+  if (typeof className === 'string') {
+    cls = className.trim();
+  } else if (className && typeof className.createElement === 'function' && !targetDoc) {
+    targetDoc = className;
+  }
+  if (!targetDoc && typeof document !== 'undefined') targetDoc = document;
+  if (!targetDoc || !svgStr) return null;
+
+  const markup = Object.prototype.hasOwnProperty.call(ICONS, svgStr) ? ICONS[svgStr] : String(svgStr);
+  const tpl = targetDoc.createElement('template');
   tpl.innerHTML = markup.trim();
-  return tpl.content.firstElementChild || null;
+  const el = tpl.content?.firstElementChild || null;
+  if (el && cls) {
+    const existing = (el.getAttribute('class') || '').trim();
+    const merged = Array.from(new Set(`${existing} ${cls}`.trim().split(/\s+/))).join(' ');
+    el.setAttribute('class', merged);
+  }
+  return el;
+}
+
+export function createBrandMark(active = false, doc = typeof document !== 'undefined' ? document : null) {
+  return createSvgEl(BRAND_MARK_SVG, active ? 'xtb-mark--on' : '', doc);
 }
 
 export function getPageWindow() {
@@ -250,12 +270,12 @@ export function injectStyle(id, cssText, doc = typeof document !== 'undefined' ?
 }
 
 const HIDE_CSS = [
-  '.xtk-hide-xb, .xtk-hide-mn-ad { height: 1px !important; min-height: 0 !important; max-height: 1px !important; overflow: hidden !important; visibility: hidden !important; pointer-events: none !important; padding: 0 !important; margin: 0 !important; border: 0 !important; }',
-  '.xtk-hide-mn-topic { display: none !important; }'
+  '.xtb-hide-filter, .xtb-hide-ad { height: 1px !important; min-height: 0 !important; max-height: 1px !important; overflow: hidden !important; visibility: hidden !important; pointer-events: none !important; padding: 0 !important; margin: 0 !important; border: 0 !important; }',
+  '.xtb-hide-topic { display: none !important; }'
 ].join('\n');
 
 export function ensureHideStyles(doc = typeof document !== 'undefined' ? document : null) {
-  return injectStyle('xtk-hide-css', HIDE_CSS, doc);
+  return injectStyle('xtb-hide-css', HIDE_CSS, doc);
 }
 
 export function resolveTweetContainer(article) {
@@ -502,159 +522,262 @@ export function L(zh, en) {
 }
 
 /* =====================================================================
- *  通用面板表单控件
+ *  DESIGN.md 第 4.4 节控件构造器（零盒中盒、精确类名与 aria 属性）
  * ===================================================================== */
-export function buildSection(parent, text) {
-  const doc = parent.ownerDocument || document;
-  const s = doc.createElement('div');
-  s.className = 'xtk-sec';
-  s.textContent = text;
-  parent.appendChild(s);
-  return s;
+function resolveDoc(parent, fallbackDoc) {
+  return parent?.ownerDocument || fallbackDoc || (typeof document !== 'undefined' ? document : null);
 }
 
-export function buildChipGroup(parent, title, items) {
-  if (title) buildSection(parent, title);
-  const doc = parent.ownerDocument || document;
-  const box = doc.createElement('div');
-  box.className = 'xtk-chipbox';
-  items.forEach((it) => {
-    const b = doc.createElement('button');
-    b.type = 'button';
-    b.className = 'xtk-tog' + (it.checked ? ' on' : '');
-    b.textContent = it.label;
-    b.setAttribute('aria-pressed', it.checked ? 'true' : 'false');
-    if (it.tip) b.title = it.tip;
-    b.addEventListener('click', () => {
-      const v = !b.classList.contains('on');
-      b.classList.toggle('on', v);
-      b.setAttribute('aria-pressed', v ? 'true' : 'false');
-      it.onChange(v);
-    });
-    box.appendChild(b);
-  });
-  parent.appendChild(box);
-  return box;
+function buildRowText(doc, label, hint) {
+  const wrap = doc.createElement('div');
+  wrap.className = 'xtb-row__text';
+
+  const labelEl = doc.createElement('span');
+  labelEl.className = 'xtb-row__label';
+  labelEl.textContent = label ?? '';
+  wrap.appendChild(labelEl);
+
+  if (hint) {
+    const hintEl = doc.createElement('span');
+    hintEl.className = 'xtb-row__hint';
+    hintEl.textContent = hint;
+    wrap.appendChild(hintEl);
+  }
+  return wrap;
 }
 
-export function buildRadioGroup(parent, title, options) {
-  if (title) buildSection(parent, title);
-  const doc = parent.ownerDocument || document;
-  const box = doc.createElement('div');
-  box.className = 'xtk-chipbox';
-  box.setAttribute('role', 'radiogroup');
-
-  let current = options.value;
-  const buttons = [];
-
-  options.items.forEach((it) => {
-    const selected = it.value === current;
-    const b = doc.createElement('button');
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.className = 'xtk-tog' + (selected ? ' on' : '');
-    b.textContent = it.label;
-    b.setAttribute('aria-checked', selected ? 'true' : 'false');
-    if (it.tip) b.title = it.tip;
-    b.addEventListener('click', () => {
-      if (it.value === current) return;
-      current = it.value;
-      buttons.forEach((entry) => {
-        const on = entry.value === current;
-        entry.el.classList.toggle('on', on);
-        entry.el.setAttribute('aria-checked', on ? 'true' : 'false');
-      });
-      options.onChange?.(current);
-    });
-    box.appendChild(b);
-    buttons.push({ el: b, value: it.value });
-  });
-
-  parent.appendChild(box);
-  return box;
-}
-
-export function buildSlider(parent, opts) {
-  const doc = parent.ownerDocument || document;
+export function buildSection(parent, title) {
+  const doc = resolveDoc(parent);
   const sec = doc.createElement('div');
-  sec.className = 'xtk-slider';
-  sec.innerHTML =
-    '<div class="xtk-slider-head"><span class="xtk-slider-label"></span><span class="xtk-slider-val"></span></div>' +
-    '<input type="range" class="xtk-range" />' +
-    '<div class="xtk-chips"></div>';
-
-  sec.querySelector('.xtk-slider-label').textContent = opts.label;
-  const valEl = sec.querySelector('.xtk-slider-val');
-  const range = sec.querySelector('.xtk-range');
-  range.min = String(opts.min);
-  range.max = String(opts.max);
-  range.step = String(opts.step);
-
-  const chipBox = sec.querySelector('.xtk-chips');
-  const chips = [];
-  const commit = opts.onCommit || opts.set;
-  const format = typeof opts.format === 'function' ? opts.format : (v) => String(v);
-
-  function mark(v) {
-    valEl.textContent = format(v);
-    chips.forEach((c) => { c.el.classList.toggle('active', v === c.value); });
+  sec.className = 'xtb-section';
+  if (title) {
+    const h3 = doc.createElement('h3');
+    h3.className = 'xtb-section__title';
+    h3.textContent = title;
+    sec.appendChild(h3);
   }
-
-  function renderValue(raw) {
-    const v = Number.isFinite(raw) ? raw : opts.min;
-    mark(v);
-    range.value = String(v);
-  }
-
-  (opts.presets || []).forEach((p) => {
-    const el = doc.createElement('div');
-    el.className = 'xtk-chip';
-    el.textContent = p.label;
-    el.addEventListener('click', () => {
-      cancelPending();
-      renderValue(p.value);
-      opts.onInput?.(p.value);
-      commit?.(p.value);
-      renderValue(opts.get());
-    });
-    chipBox.appendChild(el);
-    chips.push({ el, value: p.value });
-  });
-
-  let pendingRaf = 0;
-  let latest = opts.min;
-
-  function cancelPending() {
-    if (pendingRaf && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(pendingRaf);
-    }
-    pendingRaf = 0;
-  }
-
-  range.addEventListener('input', () => {
-    latest = Number(range.value);
-    mark(latest);
-    if (typeof opts.onInput !== 'function') return;
-    if (typeof requestAnimationFrame === 'function') {
-      if (pendingRaf) return;
-      pendingRaf = requestAnimationFrame(() => {
-        pendingRaf = 0;
-        opts.onInput(latest);
-      });
-    } else {
-      opts.onInput(latest);
-    }
-  });
-
-  range.addEventListener('change', () => {
-    cancelPending();
-    const v = Number(range.value);
-    opts.onInput?.(v);
-    commit?.(v);
-    renderValue(opts.get());
-  });
-
-  renderValue(opts.get());
-  parent.appendChild(sec);
+  if (parent) parent.appendChild(sec);
   return sec;
+}
+
+export function buildSwitch(opts = {}) {
+  const {
+    checked = false,
+    ariaLabel = '',
+    small = false,
+    disabled = false,
+    onChange,
+    doc: optDoc
+  } = opts;
+  const doc = resolveDoc(null, optDoc);
+
+  const el = doc.createElement('label');
+  el.className = small ? 'xtb-switch xtb-switch--sm' : 'xtb-switch';
+
+  const input = doc.createElement('input');
+  input.type = 'checkbox';
+  input.setAttribute('role', 'switch');
+  if (ariaLabel) input.setAttribute('aria-label', ariaLabel);
+  input.checked = Boolean(checked);
+  if (disabled) input.disabled = true;
+
+  const track = doc.createElement('span');
+  track.className = 'xtb-switch__track';
+
+  input.addEventListener('change', () => {
+    onChange?.(Boolean(input.checked));
+  });
+
+  el.appendChild(input);
+  el.appendChild(track);
+
+  function setChecked(v) {
+    input.checked = Boolean(v);
+  }
+
+  return { el, input, setChecked };
+}
+
+export function buildSwitchRow(parent, opts = {}) {
+  const {
+    label = '',
+    hint,
+    checked = false,
+    ariaLabel,
+    disabled = false,
+    onChange
+  } = opts;
+  const doc = resolveDoc(parent);
+
+  const el = doc.createElement('div');
+  el.className = 'xtb-row';
+  el.appendChild(buildRowText(doc, label, hint));
+
+  const sw = buildSwitch({
+    checked,
+    ariaLabel: ariaLabel || label,
+    disabled,
+    onChange,
+    doc
+  });
+  el.appendChild(sw.el);
+
+  if (parent) parent.appendChild(el);
+  return { el, input: sw.input, setChecked: sw.setChecked };
+}
+
+export function buildSegmented(parent, opts = {}) {
+  const {
+    ariaLabel = '',
+    value,
+    options = [],
+    block = false,
+    onChange,
+    doc: optDoc
+  } = opts;
+  const doc = resolveDoc(parent, optDoc);
+
+  const el = doc.createElement('div');
+  el.className = block ? 'xtb-seg xtb-seg--block' : 'xtb-seg';
+  el.setAttribute('role', 'radiogroup');
+  if (ariaLabel) el.setAttribute('aria-label', ariaLabel);
+
+  let current = value;
+  const entries = [];
+
+  function sync() {
+    for (const entry of entries) {
+      entry.btn.setAttribute('aria-checked', entry.value === current ? 'true' : 'false');
+    }
+  }
+
+  for (const opt of options) {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'xtb-seg__opt';
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', opt.value === current ? 'true' : 'false');
+    btn.textContent = opt.label;
+    btn.addEventListener('click', () => {
+      if (opt.value === current) return;
+      current = opt.value;
+      sync();
+      onChange?.(current);
+    });
+    el.appendChild(btn);
+    entries.push({ btn, value: opt.value });
+  }
+
+  function setValue(v) {
+    current = v;
+    sync();
+  }
+
+  if (parent) parent.appendChild(el);
+  return { el, setValue };
+}
+
+export function buildSegmentedRow(parent, opts = {}) {
+  const {
+    label = '',
+    hint,
+    ariaLabel,
+    value,
+    options = [],
+    onChange
+  } = opts;
+  const doc = resolveDoc(parent);
+
+  const el = doc.createElement('div');
+  el.className = 'xtb-row';
+  el.appendChild(buildRowText(doc, label, hint));
+
+  const seg = buildSegmented(el, {
+    ariaLabel: ariaLabel || label,
+    value,
+    options,
+    onChange,
+    doc
+  });
+
+  if (parent) parent.appendChild(el);
+  return { el, setValue: seg.setValue };
+}
+
+export function buildSliderRow(parent, opts = {}) {
+  const {
+    label = '',
+    min = 0,
+    max = 100,
+    step = 1,
+    value = min,
+    formatValue,
+    onInput,
+    onChange
+  } = opts;
+  const doc = resolveDoc(parent);
+
+  const el = doc.createElement('div');
+  el.className = 'xtb-slider';
+
+  const head = doc.createElement('div');
+  head.className = 'xtb-slider__head';
+
+  const labelEl = doc.createElement('span');
+  labelEl.className = 'xtb-row__label';
+  labelEl.textContent = label;
+
+  const valEl = doc.createElement('span');
+  valEl.className = 'xtb-slider__value';
+
+  head.appendChild(labelEl);
+  head.appendChild(valEl);
+
+  const input = doc.createElement('input');
+  input.type = 'range';
+  input.className = 'xtb-range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  if (label) input.setAttribute('aria-label', label);
+
+  const format = typeof formatValue === 'function' ? formatValue : (v) => String(v);
+
+  function setFill(v) {
+    const span = max - min;
+    const pct = span > 0 ? Math.min(100, Math.max(0, ((v - min) / span) * 100)) : 0;
+    const pctStr = `${Math.round(pct * 100) / 100}%`;
+    if (input.style && typeof input.style.setProperty === 'function') {
+      input.style.setProperty('--xtb-fill', pctStr);
+    } else if (input.style) {
+      input.style['--xtb-fill'] = pctStr;
+    }
+  }
+
+  function applyValue(raw) {
+    const num = Number(raw);
+    const v = Number.isFinite(num) ? Math.min(max, Math.max(min, num)) : min;
+    input.value = String(v);
+    valEl.textContent = format(v);
+    setFill(v);
+    return v;
+  }
+
+  input.addEventListener('input', () => {
+    const v = applyValue(input.value);
+    onInput?.(v);
+  });
+
+  input.addEventListener('change', () => {
+    const v = applyValue(input.value);
+    onChange?.(v);
+  });
+
+  applyValue(value);
+
+  el.appendChild(head);
+  el.appendChild(input);
+
+  if (parent) parent.appendChild(el);
+  return { el, input, setValue: (v) => { applyValue(v); } };
 }

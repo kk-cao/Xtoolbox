@@ -1,6 +1,5 @@
-import { STORAGE_KEYS, storage as defaultStorage, gmStorage as defaultGmStorage } from '../../core/shared.js';
+import { STORAGE_KEYS, storage as defaultStorage } from '../../core/shared.js';
 
-export const CURRENT_DEFAULT_VERSION = 3;
 export const MAX_RULE_LENGTH = 200;
 export const MAX_MATCH_TEXT_LENGTH = 4000;
 
@@ -8,66 +7,65 @@ const ALLOWED_REGEX_FLAGS = ['i', 'm', 's', 'u'];
 const REGEX_LITERAL_RE = /^\/(.+)\/([dgimsuvy]*)$/;
 const EMPTY_REGEX_RE = /^\/+\s*([dgimsuvy]*)$/;
 
-export const DEFAULT_RULES_VERSIONED = Object.freeze([
-  { type: 'name', value: '破处', v: 1 },
-  { type: 'name', value: '外围', v: 1 },
-  { type: 'name', value: '处男', v: 1 },
-  { type: 'name', value: '炮友', v: 1 },
-  { type: 'name', value: '一夜情', v: 1 },
-  { type: 'name', value: '约炮', v: 1 },
-  { type: 'name', value: '固炮', v: 1 },
-  { type: 'name', value: '约p', v: 2 },
-  { type: 'name', value: '寻欢必备', v: 2 },
-  { type: 'name', value: '主人任务', v: 2 },
-  { type: 'name', value: '线下资源', v: 2 },
-  { type: 'name', value: '真实约见', v: 2 },
-  { type: 'name', value: 'chu男', v: 2 },
-  { type: 'name', value: '涩播', v: 2 },
-  { type: 'name', value: '专业牵线', v: 2 },
-  { type: 'name', value: '无偿线下', v: 2 },
-  { type: 'content', value: '/比她好看的.*?没她骚/', v: 2 },
-  { type: 'content', value: '/30\\+的.*?体制内老师/', v: 2 },
-  { type: 'content', value: '/体制内老师.*?sao的很/', v: 2 },
-  { type: 'content', value: '/sao货.*?没人比她sao/', v: 2 },
-  { type: 'content', value: '/推特.*?第一骚/', v: 2 },
-  { type: 'content', value: '/刷了半天.*?主页能打/', v: 3 },
-  { type: 'content', value: '/太涩了.*?顶不住/', v: 3 }
-]);
-
 export function isRegexRuleValue(value) {
   return typeof value === 'string' && REGEX_LITERAL_RE.test(value);
 }
 
 /**
+ * 将内部规则映射为 UI 展示/筛选类型：'text' | 'regex' | 'user'。
+ */
+export function getRuleDisplayType(rule) {
+  if (!rule || typeof rule !== 'object') return 'text';
+  if (rule.type === 'name' || rule.type === 'user') return 'user';
+  if (isRegexRuleValue(rule.value)) return 'regex';
+  return 'text';
+}
+
+function normalizeRuleType(rawType) {
+  if (rawType === 'name' || rawType === 'user') return 'name';
+  if (rawType === 'content' || rawType === 'text' || rawType === 'regex') return 'content';
+  return null;
+}
+
+/**
  * 规范化并校验单条规则（支持直接传字符串或 { type, value }）。
+ * - type 支持 'name' | 'content' 及 UI 别名 'user' | 'text' | 'regex'
+ * - 当 type === 'regex' 且输入未带斜杠包裹时自动包裹为 /pattern/
  * - 拒绝空串、`/`、`//`、超长（>200）与语法错误正则
  * - 正则自动剥离 g/y/d/v，仅保留 i/m/s/u
  */
 export function normalizeAndValidateRule(raw) {
   let type;
+  let forceRegex = false;
   let rawValue;
 
   if (typeof raw === 'string') {
     rawValue = raw;
   } else if (raw && typeof raw === 'object') {
-    if (raw.type !== 'name' && raw.type !== 'content') {
+    const mappedType = normalizeRuleType(raw.type);
+    if (!mappedType) {
       return { ok: false, error: 'invalid-type' };
     }
     if (typeof raw.value !== 'string') {
       return { ok: false, error: 'invalid-value' };
     }
-    type = raw.type;
+    type = mappedType;
+    forceRegex = raw.type === 'regex';
     rawValue = raw.value;
   } else {
     return { ok: false, error: 'invalid-input' };
   }
 
-  const trimmed = rawValue.trim();
+  let trimmed = rawValue.trim();
   if (!trimmed) {
     return { ok: false, error: 'empty' };
   }
   if (trimmed === '/' || trimmed === '//' || EMPTY_REGEX_RE.test(trimmed)) {
     return { ok: false, error: 'empty-regex' };
+  }
+
+  if (forceRegex && !REGEX_LITERAL_RE.test(trimmed)) {
+    trimmed = `/${trimmed}/i`;
   }
 
   const match = trimmed.match(REGEX_LITERAL_RE);
@@ -79,7 +77,7 @@ export function normalizeAndValidateRule(raw) {
     }
     const safeFlags = ALLOWED_REGEX_FLAGS.filter((f) => rawFlags.includes(f)).join('');
     try {
-      new RegExp(pattern, safeFlags || 'i');
+      new RegExp(pattern, safeFlags);
     } catch (err) {
       return { ok: false, error: err?.message || 'invalid-regex' };
     }
@@ -161,8 +159,9 @@ export function applyRulePatch(diskRules, patch = {}) {
       const res = normalizeAndValidateRule(item);
       if (res.ok && res.type) {
         removeKeys.add(ruleDedupKey({ type: res.type, value: res.value }));
-      } else if (item && (item.type === 'name' || item.type === 'content') && typeof item.value === 'string') {
-        removeKeys.add(ruleDedupKey(item));
+      } else if (item && typeof item.value === 'string') {
+        const mapped = normalizeRuleType(item.type);
+        if (mapped) removeKeys.add(ruleDedupKey({ type: mapped, value: item.value }));
       }
     }
     rules = rules.filter((r) => !removeKeys.has(ruleDedupKey(r)));
@@ -184,7 +183,7 @@ export function compileRules(rules) {
     const target = res.type === 'name' ? nameMatchers : contentMatchers;
     if (res.isRegex) {
       try {
-        const re = new RegExp(res.pattern, res.flags || 'i');
+        const re = new RegExp(res.pattern, res.flags);
         target.push({ isRegex: true, re });
       } catch {
         // Skip uncompilable pattern defensively
@@ -224,8 +223,10 @@ export function matchTweet(compiled, nameText, contentText) {
   return matchAgainstList(compiled.contentMatchers, contentText);
 }
 
-export function parseImportText(text, defaultType = 'name') {
-  const fallbackType = defaultType === 'content' ? 'content' : 'name';
+export function parseImportText(text, defaultType = 'content') {
+  const fallbackType = defaultType === 'name' || defaultType === 'user'
+    ? 'name'
+    : (defaultType === 'regex' ? 'regex' : 'content');
   const trimmed = String(text ?? '').trim();
   if (!trimmed) return [];
 
@@ -233,7 +234,7 @@ export function parseImportText(text, defaultType = 'name') {
     const parsed = JSON.parse(trimmed);
     if (Array.isArray(parsed)) {
       return parsed
-        .filter((r) => r && typeof r.value === 'string' && (r.type === 'name' || r.type === 'content'))
+        .filter((r) => r && typeof r.value === 'string' && normalizeRuleType(r.type))
         .map((r) => ({ type: r.type, value: r.value.trim() }))
         .filter((r) => r.value.length > 0);
     }
@@ -247,7 +248,9 @@ export function parseImportText(text, defaultType = 'name') {
     .filter(Boolean)
     .map((line) => {
       const looksRegex = /^\/.*\/[dgimsuvy]*$/.test(line);
-      return { type: looksRegex ? 'content' : fallbackType, value: line };
+      if (looksRegex) return { type: 'content', value: line };
+      if (fallbackType === 'regex') return { type: 'regex', value: line };
+      return { type: fallbackType, value: line };
     });
 }
 
@@ -256,49 +259,11 @@ export function isShortDisplayName(name) {
 }
 
 /**
- * 老用户启用态真值表（禁止仅凭 XB_RULES 判开启）。
+ * 读取本地规则，新用户初始永远为空数组 []，绝不写入任何内置默认词库。
  */
-export function resolveInitialEnabled(st = defaultStorage, gmSt = defaultGmStorage) {
-  if (st.has(STORAGE_KEYS.XB_ENABLED)) {
-    return st.get(STORAGE_KEYS.XB_ENABLED) !== '0';
-  }
-  const hasGmWebdav = Boolean(gmSt && gmSt.getJson(STORAGE_KEYS.XB_WEBDAV_GM, null));
-  return Boolean(
-    st.has(STORAGE_KEYS.XB_TOTAL) ||
-    st.has(STORAGE_KEYS.XB_WEBDAV_LEGACY) ||
-    hasGmWebdav ||
-    st.has(STORAGE_KEYS.HUB)
-  );
-}
-
-export function getDefaultRules(isZhLocale) {
-  return isZhLocale ? DEFAULT_RULES_VERSIONED.map((r) => ({ type: r.type, value: r.value })) : [];
-}
-
-/**
- * 读取本地规则并按需懒落盘默认词库（禁用态 persistDefaults=false 绝不写入 storage）。
- */
-export function loadStoredRules(
-  st = defaultStorage,
-  { isZhLocale = false, persistDefaults = true } = {}
-) {
-  const stored = st.getJson(STORAGE_KEYS.XB_RULES, [], Array.isArray);
-  let rules = sanitizeRules(stored);
-
-  if (isZhLocale && persistDefaults) {
-    const parsedVer = Number.parseInt(st.get(STORAGE_KEYS.XB_DEFAULT_VER, '0'), 10);
-    const appliedVersion = Number.isFinite(parsedVer) && parsedVer >= 0 ? parsedVer : 0;
-    if (appliedVersion < CURRENT_DEFAULT_VERSION) {
-      const incoming = DEFAULT_RULES_VERSIONED
-        .filter((dr) => dr.v > appliedVersion)
-        .map((dr) => ({ type: dr.type, value: dr.value }));
-      rules = mergeRuleLists(rules, incoming).rules;
-      st.set(STORAGE_KEYS.XB_DEFAULT_VER, String(CURRENT_DEFAULT_VERSION));
-      st.setJson(STORAGE_KEYS.XB_RULES, rules);
-    }
-  }
-
-  return rules;
+export function loadStoredRules(st = defaultStorage) {
+  const stored = st.getJson(STORAGE_KEYS.FILTER_RULES, [], Array.isArray);
+  return sanitizeRules(stored);
 }
 
 /* =====================================================================
@@ -312,7 +277,7 @@ export function extractNodeTextWithEmoji(node) {
 
   const tag = String(node.tagName || '').toUpperCase();
   if (tag === 'TIME' || tag === 'SVG') return '';
-  if (node.classList?.contains?.('xtk-qb-btn')) return '';
+  if (node.classList?.contains?.('xtb-qb-btn')) return '';
   if (tag === 'IMG') {
     return typeof node.getAttribute === 'function' ? (node.getAttribute('alt') || '') : (node.alt || '');
   }
@@ -461,7 +426,6 @@ export function collectTweetTexts(article) {
           continue;
         }
       }
-      // 跳过已被收集的父级 div[dir="auto"] 的子节点，避免重复拼接
       let ancestor = block.parentElement;
       let nested = false;
       while (ancestor && ancestor !== article) {

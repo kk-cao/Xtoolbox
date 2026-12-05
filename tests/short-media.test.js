@@ -60,6 +60,66 @@ function createMinimalDocEnv(initialVideos = []) {
   const rootStyleProps = new Map();
 
   const appended = [];
+
+  function makeNode(tag) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const styleProps = new Map();
+    const style = {
+      setProperty(k, v) { styleProps.set(k, v); },
+      getPropertyValue(k) { return styleProps.get(k) || ''; }
+    };
+    const node = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      type: '',
+      className: '',
+      textContent: '',
+      value: '',
+      checked: false,
+      disabled: false,
+      style,
+      styleProps,
+      parentNode: null,
+      ownerDocument: null,
+      isConnected: false,
+      children: [],
+      get innerHTML() {
+        return '';
+      },
+      set innerHTML(val) {
+        if (val === '') node.children.length = 0;
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatch(type, evt = {}) {
+        for (const fn of Array.from(listeners.get(type) || [])) fn({ type, target: node, ...evt });
+      },
+      appendChild(child) {
+        child.parentNode = node;
+        child.ownerDocument = node.ownerDocument;
+        child.isConnected = node.isConnected;
+        node.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = node.children.indexOf(child);
+        if (idx >= 0) node.children.splice(idx, 1);
+        child.parentNode = null;
+        child.isConnected = false;
+        return child;
+      }
+    };
+    return node;
+  }
+
   const doc = {
     fullscreenElement: null,
     webkitFullscreenElement: null,
@@ -76,7 +136,8 @@ function createMinimalDocEnv(initialVideos = []) {
       },
       style: {
         setProperty(k, v) { rootStyleProps.set(k, v); },
-        getPropertyValue(k) { return rootStyleProps.get(k) || ''; }
+        getPropertyValue(k) { return rootStyleProps.get(k) || ''; },
+        removeProperty(k) { rootStyleProps.delete(k); }
       },
       appendChild(child) {
         child.parentNode = doc.documentElement;
@@ -91,22 +152,12 @@ function createMinimalDocEnv(initialVideos = []) {
       }
     },
     head: null,
-    getElementById() { return null; },
+    getElementById(id) {
+      return appended.find((el) => el.id === id) || null;
+    },
     createElement(tag) {
-      const node = {
-        tagName: tag.toUpperCase(),
-        style: {},
-        textContent: '',
-        parentNode: null,
-        isConnected: false,
-        children: [],
-        appendChild(child) {
-          child.parentNode = node;
-          child.isConnected = node.isConnected;
-          node.children.push(child);
-          return child;
-        }
-      };
+      const node = makeNode(tag);
+      node.ownerDocument = doc;
       return node;
     },
     querySelector() { return null; },
@@ -148,6 +199,15 @@ function createMinimalDocEnv(initialVideos = []) {
   return { doc, win, rootClasses, rootStyleProps, appended };
 }
 
+function walkTree(root, pred, out = []) {
+  if (!root) return out;
+  if (pred(root)) out.push(root);
+  for (const child of root.children || []) {
+    walkTree(child, pred, out);
+  }
+  return out;
+}
+
 test('clampH: clamps to [72, 360], rounds valid numbers, falls back to 180 on invalid inputs', () => {
   assert.equal(clampH(72), 72);
   assert.equal(clampH(360), 360);
@@ -172,7 +232,7 @@ test('clampH: clamps to [72, 360], rounds valid numbers, falls back to 180 on in
   assert.equal(clampH({}), 180);
 });
 
-test('buildShortMediaCss: uses --xsm-h, excludes modals & emojis, removes .xsm-open, preserves article covers, balanced braces', () => {
+test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, excludes modals & emojis, balanced braces', () => {
   const variants = [
     { height: 180, fitMode: true, cards: true },
     { height: 240, fitMode: false, cards: true },
@@ -183,9 +243,13 @@ test('buildShortMediaCss: uses --xsm-h, excludes modals & emojis, removes .xsm-o
   for (const state of variants) {
     const css = buildShortMediaCss(state);
     assertBalancedCssBraces(css);
-    assert.ok(css.includes(`:root { --xsm-h: ${clampH(state.height)}px; }`));
-    assert.ok(css.includes('var(--xsm-h)'));
-    assert.ok(!css.includes('.xsm-open'), 'dead .xsm-open selector must be removed');
+    assert.ok(css.includes(`:root { --xtb-media-h: ${clampH(state.height)}px; }`));
+    assert.ok(css.includes('var(--xtb-media-h)'));
+    assert.ok(css.includes('html.xtb-media-on:not(.xtb-media-fs-active)'));
+    assert.ok(css.includes(':not(.xtb-media-skip):not(.xtb-media-fs)'));
+    assert.ok(css.includes('html.xtb-media-on main article.xtb-media-fs'));
+    assert.ok(!css.includes('xsm-'), 'legacy xsm-* prefix must be fully removed');
+    assert.ok(!css.includes('--xsm-h'), 'legacy --xsm-h variable must be fully removed');
     assert.ok(css.includes(':not(#layers *)'), 'must exclude #layers');
     assert.ok(css.includes(':not([role="dialog"] *)'), 'must exclude [role="dialog"]');
     assert.ok(css.includes(':not([aria-modal="true"] *)'), 'must exclude [aria-modal="true"]');
@@ -193,6 +257,56 @@ test('buildShortMediaCss: uses --xsm-h, excludes modals & emojis, removes .xsm-o
       css.includes("div[style*='padding-bottom']:has([data-testid='ScrollSnap-List']):not(:has([role='group'])):not(:has([lang]))"),
       'carousel padding-bottom reset must guard against collapsing tweet body'
     );
+
+    // Fullscreen and modal reset rules must be scoped to html.xtb-media-on
+    assert.ok(css.includes('html.xtb-media-on :fullscreen, html.xtb-media-on :-webkit-full-screen'));
+    assert.ok(css.includes('html.xtb-media-on :fullscreen video'));
+    assert.ok(css.includes('html.xtb-media-on #layers [data-testid=\'videoPlayer\']'));
+    assert.ok(!/^:fullscreen/m.test(css), 'unscoped :fullscreen rule must not exist');
+    assert.ok(!/^#layers /m.test(css), 'unscoped #layers rule must not exist');
+
+    // Definite height chain & tweet-body guards
+    assert.ok(
+      css.includes("div[style*='aspect-ratio']:has([data-testid='tweetPhoto']):not(:has([role='group'])):not(:has([lang])):not(:has(article))")
+    );
+    assert.ok(
+      css.includes("div[style*='aspect-ratio']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))")
+    );
+    const aspectRatioOuter = css.match(
+      /div\[style\*='aspect-ratio'\]:has\(\[data-testid='tweetPhoto'\]\)[\s\S]*?\}/
+    );
+    assert.ok(aspectRatioOuter, 'outer aspect-ratio photo wrapper rule must exist');
+    assert.ok(aspectRatioOuter[0].includes('height: var(--xtb-media-h) !important;'));
+    assert.ok(aspectRatioOuter[0].includes('max-height: var(--xtb-media-h) !important;'));
+
+    assert.ok(
+      css.includes("div:has(> a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
+      'direct photo link parent must guard against collapsing tweet text'
+    );
+    assert.ok(
+      css.includes("div:has(> div > a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
+      '2-level photo link ancestor must guard against collapsing tweet text'
+    );
+    assert.ok(
+      css.includes("a[href*='/photo/']:not(div[style*='aspect-ratio'] a[href*='/photo/']):not(div[style*='padding-bottom'] a[href*='/photo/']):not([data-testid='ScrollSnap-List'] a[href*='/photo/'])"),
+      'standalone single photo link without definite wrapper must have definite height fallback'
+    );
+
+    // Inner ratio container clamp inside a[href*='/photo/'] and tweetPhoto
+    const photoInnerBlock = css.match(
+      /a\[href\*='\/photo\/'\] div\[style\*='padding-bottom'\][\s\S]*?\}/
+    );
+    assert.ok(photoInnerBlock, 'must clamp inner ratio containers under photo links');
+    const block = photoInnerBlock[0];
+    assert.ok(block.includes("a[href*='/photo/'] div[style*='margin-bottom']"));
+    assert.ok(block.includes("a[href*='/photo/'] div[style*='aspect-ratio']"));
+    assert.ok(block.includes("[data-testid='tweetPhoto'] div[style*='padding-bottom']"));
+    assert.ok(block.includes('padding-bottom: 0 !important;'));
+    assert.ok(block.includes('margin-bottom: 0 !important;'));
+    assert.ok(block.includes('aspect-ratio: unset !important;'));
+    assert.ok(block.includes('height: 100% !important;'));
+    assert.ok(block.includes('max-height: var(--xtb-media-h) !important;'));
+    assert.ok(block.includes('overflow: hidden !important;'));
   }
 
   const fullCss = buildShortMediaCss({ height: 180, fitMode: true, cards: true });
@@ -201,6 +315,15 @@ test('buildShortMediaCss: uses --xsm-h, excludes modals & emojis, removes .xsm-o
   assert.ok(fullCss.includes("[data-testid='articleCoverImage']"));
   assert.ok(fullCss.includes("div[style*='--article-tone']"));
   assert.ok(fullCss.includes('background-size: contain !important;'), 'fitMode must handle tweetPhoto background layer');
+
+  // fitMode: false uses height: 100% (safe for multi-row grids) and background-size: cover
+  const coverCss = buildShortMediaCss({ height: 180, fitMode: false, cards: true });
+  const coverPhotoImgBlock = coverCss.match(/\[data-testid='tweetPhoto'\] img,\n[^\n]*a\[href\*='\/photo\/'\] img \{[\s\S]*?\}/);
+  assert.ok(coverPhotoImgBlock, 'cover mode photo img block must exist');
+  assert.ok(coverPhotoImgBlock[0].includes('object-fit: cover !important;'));
+  assert.ok(coverPhotoImgBlock[0].includes('height: 100% !important;'));
+  assert.ok(!/^\s*height:\s*var\(--xtb-media-h\)/m.test(coverPhotoImgBlock[0]));
+  assert.ok(coverCss.includes('background-size: cover !important;'), 'cover mode must set background-size: cover');
 
   // Video outer containers must not force overflow: hidden (preserves quality menu popup)
   const videoOuterBlock = fullCss.match(/\[data-testid='videoPlayer'\][\s\S]*?\}/);
@@ -265,14 +388,18 @@ test('autoplay blocker: rejects with NotAllowedError Promise, allows player clic
   };
 
   const backing = createMockStorage({
-    [STORAGE_KEYS.SM_STATE]: JSON.stringify({ enabled: true, noAutoplay: true, height: 180 })
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, noAutoplay: true, height: 180 })
   });
   const st = createStorage(backing);
-  const { doc, win } = createMinimalDocEnv();
+  const { doc, win, rootClasses, rootStyleProps, appended } = createMinimalDocEnv();
   const dummyRouter = { onChange: () => () => {} };
 
   const mod = createShortMediaModule({ storage: st, pageWindow: pw, router: dummyRouter, doc, win });
   mod.init();
+
+  assert.ok(rootClasses.has('xtb-media-on'));
+  assert.equal(rootStyleProps.get('--xtb-media-h'), '180px');
+  assert.ok(appended.some((el) => el.id === 'xtb-media-styles'));
 
   // 1. Autoplay on timeline video returns a genuinely rejected NotAllowedError Promise
   const timelineVideo = createFakeVideo();
@@ -312,13 +439,30 @@ test('autoplay blocker: rejects with NotAllowedError Promise, allows player clic
 
   // 4. Fullscreen only allows videos inside fullscreenElement (not unrelated timeline videos)
   const fsVideo = createFakeVideo();
-  doc.fullscreenElement = { contains: (node) => node === fsVideo };
+  const fsArtClasses = new Set();
+  const fsArt = {
+    classList: {
+      add(c) { fsArtClasses.add(c); },
+      remove(c) { fsArtClasses.delete(c); }
+    }
+  };
+  doc.fullscreenElement = {
+    contains: (node) => node === fsVideo,
+    closest: () => fsArt,
+    querySelectorAll: () => []
+  };
+  doc.dispatch('fullscreenchange');
+  assert.ok(rootClasses.has('xtb-media-fs-active'));
+  assert.ok(fsArtClasses.has('xtb-media-fs'));
+
   await assert.rejects(
     () => FakeHTMLMediaElement.prototype.play.call(timelineVideo),
     { name: 'NotAllowedError' }
   );
   assert.equal(await FakeHTMLMediaElement.prototype.play.call(fsVideo), 'played');
   doc.fullscreenElement = null;
+  doc.dispatch('fullscreenchange');
+  assert.equal(rootClasses.has('xtb-media-fs-active'), false);
 
   // 5. Modal videos, GIFs, and <audio> elements pass straight through
   const modalVideo = createFakeVideo({ inModal: true });
@@ -330,17 +474,38 @@ test('autoplay blocker: rejects with NotAllowedError Promise, allows player clic
   const audioEl = createFakeVideo({ tagName: 'AUDIO' });
   assert.equal(await FakeHTMLMediaElement.prototype.play.call(audioEl), 'played');
 
-  // 6. Disabling module allows playback; destroy restores original prototype method
+  // 6. Disabling module allows playback & clears style; destroy restores original prototype method and clears style
   mod.setEnabled(false);
+  assert.equal(rootClasses.has('xtb-media-on'), false);
+  assert.equal(rootStyleProps.get('--xtb-media-h'), undefined);
+  assert.equal(doc.getElementById('xtb-media-styles')?.textContent, '');
   assert.equal(await FakeHTMLMediaElement.prototype.play.call(timelineVideo), 'played');
 
+  mod.setEnabled(true);
+  assert.ok((doc.getElementById('xtb-media-styles')?.textContent || '').length > 0);
   mod.destroy();
+  assert.equal(doc.getElementById('xtb-media-styles')?.textContent, '');
+  assert.equal(rootStyleProps.get('--xtb-media-h'), undefined);
   assert.equal(FakeHTMLMediaElement.prototype.play, origPlayFn);
 });
 
-test('hover preview: hides on window blur and detached host pointerover, skips /photo and /header_photo routes', () => {
+test('disabled by default: initEarly/init injects empty style string with zero global CSS residue', () => {
+  const st = createStorage(createMockStorage());
+  const { doc, win, rootClasses, rootStyleProps } = createMinimalDocEnv();
+  const mod = createShortMediaModule({ storage: st, router: { onChange: () => () => {} }, doc, win });
+
+  mod.init();
+  assert.equal(mod.isEnabled(), false);
+  assert.equal(rootClasses.has('xtb-media-on'), false);
+  assert.equal(rootStyleProps.get('--xtb-media-h'), undefined);
+  assert.equal(doc.getElementById('xtb-media-styles')?.textContent, '');
+
+  mod.destroy();
+});
+
+test('hover preview: uses #xtb-hover-preview, hides on blur and detached host, skips /photo and /header_photo routes', () => {
   const backing = createMockStorage({
-    [STORAGE_KEYS.SM_STATE]: JSON.stringify({ enabled: true, hoverPreview: true, height: 180 })
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, hoverPreview: true, height: 180 })
   });
   const st = createStorage(backing);
   const { doc, win, appended } = createMinimalDocEnv();
@@ -398,8 +563,8 @@ test('hover preview: hides on window blur and detached host pointerover, skips /
     // 1. Trigger preview on timeline image and verify blur hides it
     doc.dispatch('pointerover', { target: img });
     flushTimers();
-    const previewBox = appended.find((el) => el.id === 'xsm-hover-preview');
-    assert.ok(previewBox, 'preview box should mount');
+    const previewBox = appended.find((el) => el.id === 'xtb-hover-preview');
+    assert.ok(previewBox, 'preview box should mount with #xtb-hover-preview');
     const previewImg = previewBox.children[0];
     previewImg.onload?.();
     assert.equal(previewBox.style.opacity, '1');
@@ -418,7 +583,7 @@ test('hover preview: hides on window blur and detached host pointerover, skips /
     doc.dispatch('pointerover', { target: blankEl });
     assert.equal(previewBox.style.opacity, '0');
 
-    // 3. Routes /<user>/photo and /<user>/header_photo (without trailing slash) suppress preview
+    // 3. Routes /<user>/photo and /<user>/header_photo suppress preview
     host.isConnected = true;
     for (const p of ['/alice/photo', '/alice/header_photo', '/alice/status/123/photo/1']) {
       win.location.pathname = p;
@@ -435,44 +600,124 @@ test('hover preview: hides on window blur and detached host pointerover, skips /
   }
 });
 
-test('module contract: name is lazy getter and dead subtitle field is removed', () => {
+test('module contract: id/icon/lazy name & desc getters/buildPane', () => {
   const st = createStorage(createMockStorage());
   const mod = createShortMediaModule({ storage: st, router: { onChange: () => () => {} }, doc: null, win: null });
-  const desc = Object.getOwnPropertyDescriptor(mod, 'name');
-  assert.equal(typeof desc?.get, 'function');
-  assert.equal(typeof mod.name, 'string');
+  assert.equal(mod.id, 'media');
+  assert.equal(mod.icon, 'media');
+  assert.equal(typeof mod.buildPane, 'function');
+  assert.equal('buildMenu' in mod, false);
+  assert.equal('hasMenu' in mod, false);
   assert.equal('subtitle' in mod, false);
+
+  const nameDesc = Object.getOwnPropertyDescriptor(mod, 'name');
+  assert.equal(typeof nameDesc?.get, 'function');
+  assert.equal(typeof mod.name, 'string');
+
+  const descProp = Object.getOwnPropertyDescriptor(mod, 'desc');
+  assert.equal(typeof descProp?.get, 'function');
+  assert.equal(typeof mod.desc, 'string');
 });
 
-test('legacy enabled truth table: missing key => false, key without enabled => true, explicit boolean preserved', () => {
+test('default enabled truth table: clean start defaults to false even when enabled is omitted', () => {
   const dummyRouter = { onChange: () => () => {} };
 
-  // Missing SM_STATE (even if other module keys exist) => disabled
+  // Missing MEDIA_STATE => disabled
   const stMissing = createStorage(createMockStorage({
-    [STORAGE_KEYS.HUB]: '{}',
-    [STORAGE_KEYS.MN_SETTINGS]: '{}'
+    [STORAGE_KEYS.UI_STATE]: '{}',
+    [STORAGE_KEYS.MINIMAL_SETTINGS]: '{}'
   }));
   const modMissing = createShortMediaModule({ storage: stMissing, router: dummyRouter, doc: null, win: null });
   assert.equal(modMissing.isEnabled(), false);
 
-  // Existing SM_STATE without boolean `enabled` => legacy enabled = true
-  const stLegacy = createStorage(createMockStorage({
-    [STORAGE_KEYS.SM_STATE]: JSON.stringify({ height: 200 })
+  // Existing MEDIA_STATE without explicit boolean `enabled` => remains false (no legacy true fallback)
+  const stNoFlag = createStorage(createMockStorage({
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ height: 200 })
   }));
-  const modLegacy = createShortMediaModule({ storage: stLegacy, router: dummyRouter, doc: null, win: null });
-  assert.equal(modLegacy.isEnabled(), true);
+  const modNoFlag = createShortMediaModule({ storage: stNoFlag, router: dummyRouter, doc: null, win: null });
+  assert.equal(modNoFlag.isEnabled(), false);
 
   // Explicit enabled: false => false
   const stOff = createStorage(createMockStorage({
-    [STORAGE_KEYS.SM_STATE]: JSON.stringify({ height: 200, enabled: false })
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ height: 200, enabled: false })
   }));
   const modOff = createShortMediaModule({ storage: stOff, router: dummyRouter, doc: null, win: null });
   assert.equal(modOff.isEnabled(), false);
 
   // Explicit enabled: true => true
   const stOn = createStorage(createMockStorage({
-    [STORAGE_KEYS.SM_STATE]: JSON.stringify({ height: 200, enabled: true })
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ height: 200, enabled: true })
   }));
   const modOn = createShortMediaModule({ storage: stOn, router: dummyRouter, doc: null, win: null });
   assert.equal(modOn.isEnabled(), true);
+});
+
+test('buildPane: preserves shell .xtb-pane__head & .xtb-banner, renders controls per DESIGN.md 4.4', () => {
+  const backing = createMockStorage({
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, height: 240, fitMode: true, detailFull: true })
+  });
+  const st = createStorage(backing);
+  const { doc, win, rootStyleProps } = createMinimalDocEnv();
+  const mod = createShortMediaModule({ storage: st, router: { onChange: () => () => {} }, doc, win });
+
+  const paneBody = doc.createElement('div');
+  const paneHead = doc.createElement('div');
+  paneHead.className = 'xtb-pane__head';
+  const paneBanner = doc.createElement('div');
+  paneBanner.className = 'xtb-banner';
+  paneBody.appendChild(paneHead);
+  paneBody.appendChild(paneBanner);
+
+  mod.buildPane(paneBody);
+  // Rebuild once more to verify idempotent cleanup without wiping shell-owned nodes
+  mod.buildPane(paneBody);
+
+  assert.equal(paneBody.children[0], paneHead, '.xtb-pane__head must remain intact');
+  assert.equal(paneBody.children[1], paneBanner, '.xtb-banner must remain intact');
+  assert.equal(
+    walkTree(paneBody, (n) => n.className === 'xtb-section').length,
+    3,
+    'repeated buildPane must not duplicate own sections'
+  );
+
+  // Slider
+  const ranges = walkTree(paneBody, (n) => n.tagName === 'INPUT' && n.type === 'range');
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0].min, '72');
+  assert.equal(ranges[0].max, '360');
+  assert.equal(ranges[0].step, '4');
+  assert.equal(ranges[0].value, '240');
+
+  const sliderVal = walkTree(paneBody, (n) => n.className === 'xtb-slider__value')[0];
+  assert.equal(sliderVal.textContent, '240 px');
+
+  // Segmented fitMode
+  const radios = walkTree(paneBody, (n) => n.getAttribute('role') === 'radio');
+  assert.equal(radios.length, 2);
+  assert.equal(radios[0].getAttribute('aria-checked'), 'true');
+  assert.equal(radios[1].getAttribute('aria-checked'), 'false');
+
+  radios[1].dispatch('click');
+  assert.equal(JSON.parse(backing.getItem(STORAGE_KEYS.MEDIA_STATE)).fitMode, false);
+
+  // Switches (detailFull is inverted relative to "compact main post on detail page")
+  const switches = walkTree(paneBody, (n) => n.getAttribute('role') === 'switch');
+  assert.equal(switches.length, 6);
+  const detailSwitch = switches[switches.length - 1];
+  assert.equal(detailSwitch.checked, false);
+  detailSwitch.checked = true;
+  detailSwitch.dispatch('change');
+  assert.equal(JSON.parse(backing.getItem(STORAGE_KEYS.MEDIA_STATE)).detailFull, false);
+
+  // Actions footer: single ghost sm button, no primary button
+  const primaryBtns = walkTree(paneBody, (n) => String(n.className).includes('xtb-btn--primary'));
+  assert.equal(primaryBtns.length, 0);
+
+  const resetBtns = walkTree(paneBody, (n) => String(n.className).includes('xtb-btn--ghost'));
+  assert.equal(resetBtns.length, 1);
+  resetBtns[0].dispatch('click');
+  assert.equal(ranges[0].value, '180');
+  assert.equal(sliderVal.textContent, '180 px');
+  assert.equal(rootStyleProps.get('--xtb-media-h'), '180px');
+  assert.equal(JSON.parse(backing.getItem(STORAGE_KEYS.MEDIA_STATE)).height, 180);
 });

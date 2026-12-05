@@ -1,10 +1,11 @@
 import {
-  ICONS,
   L,
   STORAGE_KEYS,
   Z_INDEX,
-  buildChipGroup,
-  buildSlider,
+  buildSection,
+  buildSegmentedRow,
+  buildSliderRow,
+  buildSwitchRow,
   injectStyle,
   pageWindow as defaultPageWindow,
   patchPageMethod,
@@ -12,7 +13,8 @@ import {
 } from '../../core/shared.js';
 import { router as defaultRouter } from '../../core/router.js';
 
-const STYLE_ID = 'x-short-media-style';
+const STYLE_ID = 'xtb-media-styles';
+const PREVIEW_ID = 'xtb-hover-preview';
 const DEFAULT_HEIGHT = 180;
 const MIN_HEIGHT = 72;
 const MAX_HEIGHT = 360;
@@ -75,9 +77,9 @@ export function buildShortMediaCss(state = BAKED) {
   const fit = fitMode ? 'contain' : 'cover';
 
   const ART =
-    'html.xsm-on:not(.xsm-fullscreen-active) main article:not(article article):not(.xsm-skip):not(.xsm-fullscreen-host):not(#layers *):not([role="dialog"] *):not([aria-modal="true"] *):not(:has(:fullscreen)):not(:has(:-webkit-full-screen))';
+    'html.xtb-media-on:not(.xtb-media-fs-active) main article:not(article article):not(.xtb-media-skip):not(.xtb-media-fs):not(#layers *):not([role="dialog"] *):not([aria-modal="true"] *):not(:has(:fullscreen)):not(:has(:-webkit-full-screen))';
   const ART_CARD =
-    'html.xsm-on:not(.xsm-fullscreen-active) main article:not(article article):not(.xsm-skip):not(.xsm-fullscreen-host):not(#layers *):not([role="dialog"] *):not([aria-modal="true"] *)';
+    'html.xtb-media-on:not(.xtb-media-fs-active) main article:not(article article):not(.xtb-media-skip):not(.xtb-media-fs):not(#layers *):not([role="dialog"] *):not([aria-modal="true"] *)';
 
   const photoImgCss = fitMode
     ? [
@@ -85,7 +87,7 @@ export function buildShortMediaCss(state = BAKED) {
         `${ART} a[href*='/photo/'] img {`,
         '  object-fit: contain !important;',
         '  object-position: center !important;',
-        '  max-height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
         '  width: 100% !important;',
         '  height: 100% !important;',
         '}',
@@ -100,31 +102,36 @@ export function buildShortMediaCss(state = BAKED) {
         `${ART} a[href*='/photo/'] img {`,
         '  object-fit: cover !important;',
         '  object-position: center !important;',
-        '  max-height: var(--xsm-h) !important;',
-        '  height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
+        '  height: 100% !important;',
         '  width: 100% !important;',
+        '}',
+        `${ART} [data-testid='tweetPhoto'] div[style*='background-image'] {`,
+        '  background-size: cover !important;',
+        '  background-position: center !important;',
+        '  background-repeat: no-repeat !important;',
         '}'
       ].join('\n');
 
   const cardCss = cards
     ? [
         `${ART_CARD} [data-testid='card.wrapper'] {`,
-        '  max-height: calc(var(--xsm-h) + 64px) !important;',
+        '  max-height: calc(var(--xtb-media-h) + 64px) !important;',
         '  overflow: hidden !important;',
         '}',
         `${ART_CARD} [data-testid='card.layoutLarge.media'],`,
         `${ART_CARD} [data-testid='card.layoutSmall.media'] {`,
-        '  max-height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
         '  overflow: hidden !important;',
         '}',
         `${ART_CARD} [data-testid='card.layoutLarge.media'] img:not([src*='/emoji/']),`,
         `${ART_CARD} [data-testid='card.layoutSmall.media'] img:not([src*='/emoji/']) {`,
         `  object-fit: ${fit} !important;`,
-        '  max-height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
         '}',
         `${ART_CARD} [data-testid='card.layoutLarge.media'] img:not([src*='/emoji/']) {`,
         '  width: 100% !important;',
-        `  height: ${fitMode ? '100%' : 'var(--xsm-h)'} !important;`,
+        `  height: ${fitMode ? '100%' : 'var(--xtb-media-h)'} !important;`,
         '}',
         `${ART_CARD} [data-testid='card.wrapper'] a[href^='http']:has(img:not([src*='/emoji/'])),`,
         `${ART_CARD} [data-testid='card.wrapper'] div[style*='aspect-ratio'],`,
@@ -133,7 +140,7 @@ export function buildShortMediaCss(state = BAKED) {
         `${ART_CARD} a[href*='/article/'] div[style*='aspect-ratio'],`,
         `${ART_CARD} [data-testid='article-cover-image'],`,
         `${ART_CARD} [data-testid='articleCoverImage'] {`,
-        '  max-height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
         '  aspect-ratio: unset !important;',
         '  padding-bottom: 0 !important;',
         '  overflow: hidden !important;',
@@ -143,20 +150,20 @@ export function buildShortMediaCss(state = BAKED) {
         `${ART_CARD} a[href*='/i/article/'] img:not([src*='/emoji/']),`,
         `${ART_CARD} [data-testid='article-cover-image'] img:not([src*='/emoji/']),`,
         `${ART_CARD} [data-testid='articleCoverImage'] img:not([src*='/emoji/']) {`,
-        '  max-height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
         '  width: 100% !important;',
-        `  height: ${fitMode ? '100%' : 'var(--xsm-h)'} !important;`,
+        `  height: ${fitMode ? '100%' : 'var(--xtb-media-h)'} !important;`,
         `  object-fit: ${fit} !important;`,
         '}',
         `${ART_CARD} div[style*='--article-tone'] > div:has(img:not([src*='/emoji/'])),`,
         `${ART_CARD} div[style*='--article-tone'] > div:has(img:not([src*='/emoji/'])) > div {`,
         '  aspect-ratio: unset !important;',
-        '  max-height: var(--xsm-h) !important;',
-        '  height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
+        '  height: var(--xtb-media-h) !important;',
         '  overflow: hidden !important;',
         '}',
         `${ART_CARD} div[style*='--article-tone'] > div:has(img:not([src*='/emoji/'])) img:not([src*='/emoji/']) {`,
-        '  max-height: var(--xsm-h) !important;',
+        '  max-height: var(--xtb-media-h) !important;',
         '  height: 100% !important;',
         '  width: 100% !important;',
         `  object-fit: ${fit} !important;`,
@@ -166,54 +173,79 @@ export function buildShortMediaCss(state = BAKED) {
     : '';
 
   const blocks = [
-    `:root { --xsm-h: ${h}px; }`,
-    ':fullscreen, :-webkit-full-screen { overflow: visible !important; }',
-    ':fullscreen video, :-webkit-full-screen video { max-height: 100vh !important; height: 100% !important; width: 100% !important; object-fit: contain !important; }',
-    ":fullscreen [data-testid='videoPlayer'], :fullscreen [data-testid='videoComponent'], :-webkit-full-screen [data-testid='videoPlayer'], :-webkit-full-screen [data-testid='videoComponent'] { max-height: 100vh !important; height: 100% !important; width: 100% !important; }",
-    'html.xsm-on main article.xsm-fullscreen-host, html.xsm-on main article:has(:fullscreen), html.xsm-on main article:has(:-webkit-full-screen) { max-height: none !important; overflow: visible !important; }',
-    '#layers [data-testid=\'videoPlayer\'], #layers [data-testid=\'videoComponent\'], #layers video, [role="dialog"] [data-testid=\'videoPlayer\'], [role="dialog"] [data-testid=\'videoComponent\'], [role="dialog"] video, [aria-modal="true"] [data-testid=\'videoPlayer\'], [aria-modal="true"] [data-testid=\'videoComponent\'], [aria-modal="true"] video { max-height: none !important; }',
+    `:root { --xtb-media-h: ${h}px; }`,
+    'html.xtb-media-on :fullscreen, html.xtb-media-on :-webkit-full-screen { overflow: visible !important; }',
+    'html.xtb-media-on :fullscreen video, html.xtb-media-on :-webkit-full-screen video { max-height: 100vh !important; height: 100% !important; width: 100% !important; object-fit: contain !important; }',
+    "html.xtb-media-on :fullscreen [data-testid='videoPlayer'], html.xtb-media-on :fullscreen [data-testid='videoComponent'], html.xtb-media-on :-webkit-full-screen [data-testid='videoPlayer'], html.xtb-media-on :-webkit-full-screen [data-testid='videoComponent'] { max-height: 100vh !important; height: 100% !important; width: 100% !important; }",
+    'html.xtb-media-on main article.xtb-media-fs, html.xtb-media-on main article:has(:fullscreen), html.xtb-media-on main article:has(:-webkit-full-screen) { max-height: none !important; overflow: visible !important; }',
+    'html.xtb-media-on #layers [data-testid=\'videoPlayer\'], html.xtb-media-on #layers [data-testid=\'videoComponent\'], html.xtb-media-on #layers video, html.xtb-media-on [role="dialog"] [data-testid=\'videoPlayer\'], html.xtb-media-on [role="dialog"] [data-testid=\'videoComponent\'], html.xtb-media-on [role="dialog"] video, html.xtb-media-on [aria-modal="true"] [data-testid=\'videoPlayer\'], html.xtb-media-on [aria-modal="true"] [data-testid=\'videoComponent\'], html.xtb-media-on [aria-modal="true"] video { max-height: none !important; }',
     `${ART} [data-testid='videoPlayer'],`,
     `${ART} [data-testid='videoComponent'],`,
     `${ART} [data-testid='videoPlayer'] > div,`,
     `${ART} [data-testid='videoComponent'] > div,`,
     `${ART} div[style*='aspect-ratio']:has(video) {`,
-    '  max-height: var(--xsm-h) !important;',
-    '  height: var(--xsm-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
+    '  height: var(--xtb-media-h) !important;',
     '  padding-bottom: 0 !important;',
     '  aspect-ratio: unset !important;',
     '}',
     `${ART} div:has(> video) {`,
-    '  max-height: var(--xsm-h) !important;',
-    '  height: var(--xsm-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
+    '  height: var(--xtb-media-h) !important;',
     '  padding-bottom: 0 !important;',
     '  aspect-ratio: unset !important;',
     '  overflow: hidden !important;',
     '}',
     `${ART} video {`,
-    '  max-height: var(--xsm-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
     '  height: 100% !important;',
     '  width: 100% !important;',
     '  object-fit: contain !important;',
     '  object-position: center !important;',
     '}',
     `${ART} div:has(> video) img {`,
-    '  max-height: var(--xsm-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
     '  height: 100% !important;',
     '  width: 100% !important;',
     `  object-fit: ${fit} !important;`,
     '  object-position: center !important;',
     '}',
-    `${ART} div[style*='aspect-ratio']:has([data-testid='tweetPhoto']),`,
-    `${ART} div[style*='aspect-ratio']:has(a[href*='/photo/']),`,
-    `${ART} div:has(> a[href*='/photo/']),`,
-    `${ART} div:has(> div > a[href*='/photo/']),`,
+    `${ART} div[style*='aspect-ratio']:has([data-testid='tweetPhoto']):not(:has([role='group'])):not(:has([lang])):not(:has(article)),`,
+    `${ART} div[style*='aspect-ratio']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article)) {`,
+    '  aspect-ratio: unset !important;',
+    '  height: var(--xtb-media-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
+    '  overflow: hidden !important;',
+    '}',
+    `${ART} div:has(> a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article)),`,
+    `${ART} div:has(> div > a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article)) {`,
+    '  aspect-ratio: unset !important;',
+    '  max-height: var(--xtb-media-h) !important;',
+    '  overflow: hidden !important;',
+    '}',
     `${ART} [data-testid='tweetPhoto'] {`,
     '  aspect-ratio: unset !important;',
-    '  max-height: var(--xsm-h) !important;',
+    '  height: 100% !important;',
+    '  max-height: var(--xtb-media-h) !important;',
     '  overflow: hidden !important;',
     '}',
     `${ART} a[href*='/photo/'] {`,
-    '  max-height: var(--xsm-h) !important;',
+    '  height: 100% !important;',
+    '  max-height: var(--xtb-media-h) !important;',
+    '  overflow: hidden !important;',
+    '}',
+    `${ART} a[href*='/photo/']:not(div[style*='aspect-ratio'] a[href*='/photo/']):not(div[style*='padding-bottom'] a[href*='/photo/']):not([data-testid='ScrollSnap-List'] a[href*='/photo/']) {`,
+    '  height: var(--xtb-media-h) !important;',
+    '}',
+    `${ART} a[href*='/photo/'] div[style*='padding-bottom'],`,
+    `${ART} a[href*='/photo/'] div[style*='margin-bottom'],`,
+    `${ART} a[href*='/photo/'] div[style*='aspect-ratio'],`,
+    `${ART} [data-testid='tweetPhoto'] div[style*='padding-bottom'] {`,
+    '  padding-bottom: 0 !important;',
+    '  margin-bottom: 0 !important;',
+    '  aspect-ratio: unset !important;',
+    '  height: 100% !important;',
+    '  max-height: var(--xtb-media-h) !important;',
     '  overflow: hidden !important;',
     '}',
     `${ART} div[style*='padding-bottom']:has([data-testid='ScrollSnap-List']):not(:has([role='group'])):not(:has([lang])),`,
@@ -221,8 +253,8 @@ export function buildShortMediaCss(state = BAKED) {
     `${ART} div[style*='padding-bottom']:has(video):not(:has([role='group'])):not(:has([lang])):not(:has(article)),`,
     `${ART} div[style*='padding-bottom']:has([data-testid='tweetPhoto']):not(:has([role='group'])):not(:has([lang])):not(:has(article)) {`,
     '  padding-bottom: 0 !important;',
-    '  height: var(--xsm-h) !important;',
-    '  max-height: var(--xsm-h) !important;',
+    '  height: var(--xtb-media-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
     '  overflow: hidden !important;',
     '}',
     `${ART} div:has(> [data-testid='ScrollSnap-List']):not([data-testid='tweetPhoto']):not(:has([role='group'])):not(:has([lang])),`,
@@ -231,15 +263,15 @@ export function buildShortMediaCss(state = BAKED) {
     `${ART} div[style*='--x-carousel-bleed-limit'] > div:has(video, a[href*='/photo/']),`,
     `${ART} div[style*='--x-carousel-bleed-limit'] > div:has(video, a[href*='/photo/']) > div {`,
     '  padding-bottom: 0 !important;',
-    '  height: var(--xsm-h) !important;',
-    '  max-height: var(--xsm-h) !important;',
+    '  height: var(--xtb-media-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
     '  overflow-y: hidden !important;',
     '}',
     `${ART} [data-testid='ScrollSnap-List'],`,
     `${ART} [data-testid='ScrollSnap-List'] > [role='presentation'],`,
     `${ART} [data-testid='ScrollSnap-List'] [data-testid='tweetPhoto'] {`,
-    '  height: var(--xsm-h) !important;',
-    '  max-height: var(--xsm-h) !important;',
+    '  height: var(--xtb-media-h) !important;',
+    '  max-height: var(--xtb-media-h) !important;',
     '}',
     photoImgCss
   ];
@@ -251,7 +283,7 @@ export function buildShortMediaCss(state = BAKED) {
 function loadState(store) {
   const next = { ...BAKED };
   const saved = store.getJson(
-    STORAGE_KEYS.SM_STATE,
+    STORAGE_KEYS.MEDIA_STATE,
     null,
     (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
   );
@@ -261,8 +293,7 @@ function loadState(store) {
   for (const k of BOOL_KEYS) {
     if (typeof saved[k] === 'boolean') next[k] = saved[k];
   }
-  // Legacy truth table: existing key without explicit boolean `enabled` defaults to enabled
-  next.enabled = typeof saved.enabled === 'boolean' ? saved.enabled : true;
+  if (typeof saved.enabled === 'boolean') next.enabled = saved.enabled;
   return next;
 }
 
@@ -353,24 +384,29 @@ export function createShortMediaModule(deps = {}) {
   let hoverTarget = null;
   let hoverHost = null;
   let previewReqId = 0;
+  let ownPaneNodes = [];
 
   function saveState() {
-    store.setJson(STORAGE_KEYS.SM_STATE, state);
+    store.setJson(STORAGE_KEYS.MEDIA_STATE, state);
   }
 
   function applyHeightVar(height) {
     const root = doc?.documentElement;
     if (root?.style?.setProperty) {
-      root.style.setProperty('--xsm-h', `${clampH(height)}px`);
+      root.style.setProperty('--xtb-media-h', `${clampH(height)}px`);
     }
   }
 
   function apply() {
     const root = doc?.documentElement;
     if (!root) return;
-    injectStyle(STYLE_ID, buildShortMediaCss(state), doc);
-    applyHeightVar(state.height);
-    root.classList?.toggle('xsm-on', !!state.enabled);
+    injectStyle(STYLE_ID, state.enabled ? buildShortMediaCss(state) : '', doc);
+    if (state.enabled) {
+      applyHeightVar(state.height);
+    } else {
+      root.style?.removeProperty?.('--xtb-media-h');
+    }
+    root.classList?.toggle('xtb-media-on', !!state.enabled);
   }
 
   function bindVideoSourceReset(video) {
@@ -454,16 +490,16 @@ export function createShortMediaModule(deps = {}) {
     const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
     const root = doc.documentElement;
     if (fsEl) {
-      root.classList.add('xsm-fullscreen-active');
+      root.classList.add('xtb-media-fs-active');
       const art = fsEl.closest?.('article:not(article article)') || fsEl.closest?.('article');
-      if (art) art.classList.add('xsm-fullscreen-host');
+      if (art) art.classList.add('xtb-media-fs');
       if (fsEl.tagName === 'VIDEO') allowVideo(fsEl);
       const vids = fsEl.querySelectorAll?.('video') || [];
       for (let i = 0; i < vids.length; i++) allowVideo(vids[i]);
     } else {
-      root.classList.remove('xsm-fullscreen-active');
-      const hosts = doc.querySelectorAll?.('.xsm-fullscreen-host') || [];
-      for (let i = 0; i < hosts.length; i++) hosts[i].classList.remove('xsm-fullscreen-host');
+      root.classList.remove('xtb-media-fs-active');
+      const hosts = doc.querySelectorAll?.('.xtb-media-fs') || [];
+      for (let i = 0; i < hosts.length; i++) hosts[i].classList.remove('xtb-media-fs');
     }
   }
 
@@ -484,7 +520,7 @@ export function createShortMediaModule(deps = {}) {
     const articles = doc.querySelectorAll('main article:not(article article)');
     if (!state.enabled) {
       for (let i = 0; i < articles.length; i++) {
-        articles[i].classList.remove('xsm-skip');
+        articles[i].classList.remove('xtb-media-skip');
       }
       return;
     }
@@ -496,16 +532,16 @@ export function createShortMediaModule(deps = {}) {
     for (let i = 0; i < articles.length; i++) {
       const art = articles[i];
       if (art.closest?.(MODAL_SELECTOR)) {
-        art.classList.remove('xsm-skip');
+        art.classList.remove('xtb-media-skip');
         continue;
       }
       if (!currentId) {
-        art.classList.toggle('xsm-skip', !state.timeline);
+        art.classList.toggle('xtb-media-skip', !state.timeline);
         continue;
       }
       const isMain = isMainStatusArticle(art, currentId, i);
       const skip = isMain ? state.detailFull : !state.comments;
-      art.classList.toggle('xsm-skip', skip);
+      art.classList.toggle('xtb-media-skip', skip);
     }
   }
 
@@ -598,7 +634,7 @@ export function createShortMediaModule(deps = {}) {
     if (!doc) return false;
     if (!previewBox) {
       previewBox = doc.createElement('div');
-      previewBox.id = 'xsm-hover-preview';
+      previewBox.id = PREVIEW_ID;
       previewBox.style.cssText =
         `position:fixed;left:0;top:0;z-index:${Z_INDEX.SM_HOVER_PREVIEW};pointer-events:none;border-radius:12px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.68);border:1px solid rgba(255,255,255,.18);background:#000;opacity:0;transition:opacity .14s ease;`;
       previewImg = doc.createElement('img');
@@ -680,7 +716,7 @@ export function createShortMediaModule(deps = {}) {
     if (src.includes('/emoji/')) return null;
 
     const art = img.closest?.('main article:not(article article)');
-    if (!art || art.classList?.contains('xsm-skip')) return null;
+    if (!art || art.classList?.contains('xtb-media-skip')) return null;
 
     const inPhoto = Boolean(img.closest?.("[data-testid='tweetPhoto'], a[href*='/photo/']"));
     const inCardOrArticle = Boolean(
@@ -792,98 +828,131 @@ export function createShortMediaModule(deps = {}) {
     }
   }
 
-  function buildMenu(body) {
-    body.innerHTML = '';
+  function buildPane(paneBody) {
+    if (!paneBody) return;
+    for (let i = 0; i < ownPaneNodes.length; i += 1) {
+      const node = ownPaneNodes[i];
+      if (node.parentNode === paneBody) paneBody.removeChild(node);
+    }
+    ownPaneNodes = [];
 
-    buildSlider(body, {
-      label: L('媒体高度', 'Max height'),
+    const sizeSec = buildSection(paneBody);
+    ownPaneNodes.push(sizeSec);
+    const heightSlider = buildSliderRow(sizeSec, {
+      label: L('最大媒体高度', 'Max media height'),
       min: MIN_HEIGHT,
       max: MAX_HEIGHT,
       step: 4,
-      get: () => state.height,
+      value: state.height,
+      formatValue: (v) => `${v} px`,
       onInput: (v) => {
         const h = clampH(v);
         state.height = h;
         applyHeightVar(h);
       },
-      onCommit: (v) => {
+      onChange: (v) => {
         state.height = clampH(v);
         saveState();
         apply();
-      },
-      format: (v) => `${v}px`,
-      presets: [
-        { label: '120px', value: 120 },
-        { label: '180px', value: 180 },
-        { label: '240px', value: 240 }
-      ]
+      }
     });
 
-    buildChipGroup(body, L('压矮范围', 'Apply to'), [
-      {
-        label: L('时间线', 'Timeline'),
-        checked: !!state.timeline,
-        onChange: (v) => {
-          state.timeline = v;
-          commitSetting();
-        }
-      },
-      {
-        label: L('详情页主帖', 'Main post'),
-        checked: !state.detailFull,
-        onChange: (v) => {
-          state.detailFull = !v;
-          commitSetting();
-        }
-      },
-      {
-        label: L('评论区', 'Replies'),
-        checked: !!state.comments,
-        onChange: (v) => {
-          state.comments = v;
-          commitSetting();
-        }
-      },
-      {
-        label: L('链接与文章卡片', 'Link & article cards'),
-        checked: !!state.cards,
-        onChange: (v) => {
-          state.cards = v;
-          commitSetting();
-        }
+    buildSegmentedRow(sizeSec, {
+      label: L('图片填充模式', 'Image fit mode'),
+      hint: L('完整适应保留全图，铺满裁切填满容器', 'Contain keeps the full image; cover fills the frame'),
+      value: state.fitMode ? 'contain' : 'cover',
+      options: [
+        { label: L('完整适应', 'Contain'), value: 'contain' },
+        { label: L('铺满裁切', 'Cover'), value: 'cover' }
+      ],
+      onChange: (v) => {
+        state.fitMode = v === 'contain';
+        commitSetting();
       }
-    ]);
+    });
 
-    buildChipGroup(body, L('显示与行为', 'Display & playback'), [
-      {
-        label: L('真实等比缩小', 'Fit without crop'),
-        checked: !!state.fitMode,
-        tip: L('完整显示整张图，不裁切', 'Show full image without cropping'),
-        onChange: (v) => {
-          state.fitMode = v;
-          commitSetting();
-        }
-      },
-      {
-        label: L('禁止自动播放', 'Disable autoplay'),
-        checked: !!state.noAutoplay,
-        tip: L('视频需手动点击才开始播放', 'Play videos only on click'),
-        onChange: (v) => {
-          state.noAutoplay = v;
-          commitSetting();
-        }
-      },
-      {
-        label: L('悬停预览大图', 'Hover preview'),
-        checked: !!state.hoverPreview,
-        tip: L('鼠标停在缩略图上时在侧边浮出原比例大图', 'Hover over shortened images to preview full size'),
-        onChange: (v) => {
-          state.hoverPreview = v;
-          if (!v) hideHoverPreview();
-          commitSetting();
-        }
+    const behaviorSec = buildSection(paneBody, L('行为与交互', 'Playback & preview'));
+    ownPaneNodes.push(behaviorSec);
+    buildSwitchRow(behaviorSec, {
+      label: L('禁止视频自动播放', 'Disable video autoplay'),
+      hint: L('视频需手动点击才开始播放', 'Play timeline videos only on click'),
+      checked: !!state.noAutoplay,
+      onChange: (v) => {
+        state.noAutoplay = v;
+        commitSetting();
       }
-    ]);
+    });
+
+    buildSwitchRow(behaviorSec, {
+      label: L('悬停原图预览', 'Hover preview'),
+      hint: L('鼠标停在缩略图上时在侧边浮出原图', 'Hover shortened images to preview full size'),
+      checked: !!state.hoverPreview,
+      onChange: (v) => {
+        state.hoverPreview = v;
+        if (!v) hideHoverPreview();
+        commitSetting();
+      }
+    });
+
+    const scopeSec = buildSection(paneBody, L('生效范围', 'Apply to'));
+    ownPaneNodes.push(scopeSec);
+    buildSwitchRow(scopeSec, {
+      label: L('时间线', 'Timeline'),
+      checked: !!state.timeline,
+      onChange: (v) => {
+        state.timeline = v;
+        commitSetting();
+      }
+    });
+
+    buildSwitchRow(scopeSec, {
+      label: L('评论区', 'Replies'),
+      checked: !!state.comments,
+      onChange: (v) => {
+        state.comments = v;
+        commitSetting();
+      }
+    });
+
+    buildSwitchRow(scopeSec, {
+      label: L('压缩外链卡片与文章封面', 'Compact link cards and article covers'),
+      checked: !!state.cards,
+      onChange: (v) => {
+        state.cards = v;
+        commitSetting();
+      }
+    });
+
+    buildSwitchRow(scopeSec, {
+      label: L('压缩详情页主帖媒体', 'Compact main post on detail page'),
+      hint: L('关闭时详情页主帖保持原始高度', 'Keep full height for the main post when off'),
+      checked: !state.detailFull,
+      onChange: (v) => {
+        state.detailFull = !v;
+        commitSetting();
+      }
+    });
+
+    const paneDoc = paneBody.ownerDocument || doc;
+    if (paneDoc) {
+      const actions = paneDoc.createElement('div');
+      actions.className = 'xtb-actions';
+
+      const resetBtn = paneDoc.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'xtb-btn xtb-btn--ghost xtb-btn--sm';
+      resetBtn.textContent = L('恢复默认高度', 'Reset default height');
+      resetBtn.addEventListener('click', () => {
+        state.height = DEFAULT_HEIGHT;
+        heightSlider.setValue(DEFAULT_HEIGHT);
+        saveState();
+        apply();
+      });
+
+      actions.appendChild(resetBtn);
+      paneBody.appendChild(actions);
+      ownPaneNodes.push(actions);
+    }
   }
 
   function onMenuToggle(open) {
@@ -931,24 +1000,36 @@ export function createShortMediaModule(deps = {}) {
     }
     previewBox = null;
     previewImg = null;
-    doc?.documentElement?.classList?.remove('xsm-on', 'xsm-fullscreen-active');
+    const tagged = doc?.querySelectorAll?.('.xtb-media-skip, .xtb-media-fs') || [];
+    for (let i = 0; i < tagged.length; i++) {
+      tagged[i].classList?.remove('xtb-media-skip', 'xtb-media-fs');
+    }
+    injectStyle(STYLE_ID, '', doc);
+    doc?.documentElement?.style?.removeProperty?.('--xtb-media-h');
+    doc?.documentElement?.classList?.remove('xtb-media-on', 'xtb-media-fs-active');
+    ownPaneNodes = [];
     earlyInited = false;
     inited = false;
   }
 
   return {
-    id: 'short',
+    id: 'media',
     get name() {
       return L('媒体压缩', 'Compact Media');
     },
-    icon: ICONS.short,
-    hasMenu: true,
+    get desc() {
+      return L(
+        '限制时间线图片、视频与文章封面高度，避免长图霸屏。',
+        'Cap media height in timelines and block video autoplay.'
+      );
+    },
+    icon: 'media',
     isEnabled: () => !!state.enabled,
     setEnabled,
     initEarly,
     init,
     tick,
-    buildMenu,
+    buildPane,
     onMenuToggle,
     destroy
   };

@@ -1,4 +1,11 @@
-import { ICONS, L, STORAGE_KEYS, Z_INDEX, storage as defaultStorage } from '../../core/shared.js';
+import {
+  ICONS,
+  L,
+  STORAGE_KEYS,
+  buildSection,
+  createSvgEl,
+  storage as defaultStorage
+} from '../../core/shared.js';
 import { router as defaultRouter } from '../../core/router.js';
 
 const PHOTO_ROUTE_RE = /^\/[^/]+\/(?:status\/\d+\/photo(?:\/\d+)?|photo|header_photo)\/?$/;
@@ -10,6 +17,11 @@ const WHEEL_SENSITIVITY = 0.002;
 const WAIT_MODAL_TIMEOUT_MS = 3000;
 const MODAL_MO_THROTTLE_MS = 120;
 const ROUTE_RECHECK_DELAY_MS = 360;
+
+// Internal stacking tiers inside X's photo modal (far below --xtb-z-float / --xtb-z-viewer).
+const MODAL_Z_ACTIVE_MEDIA = 10000;
+const MODAL_Z_CONTROLS = 20000;
+const MODAL_Z_SIDEBAR = 30000;
 
 export function isPhotoRoute(pathname) {
   if (typeof pathname !== 'string' || !pathname) return false;
@@ -68,6 +80,11 @@ export function isTransformedState(state) {
   );
 }
 
+export function formatZoomPercent(scale) {
+  const safe = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return `${Math.round(safe * 100)}%`;
+}
+
 function createInitialState() {
   return {
     scale: 1,
@@ -108,7 +125,7 @@ export function createViewerModule(deps = {}) {
   const store = deps.storage || defaultStorage;
   const routeBus = deps.router || defaultRouter;
 
-  let enabled = store.get(STORAGE_KEYS.VW_ENABLED) !== '0';
+  let enabled = store.get(STORAGE_KEYS.VIEWER_ENABLED) !== '0';
   let initialized = false;
   let destroyed = false;
   let active = false;
@@ -123,8 +140,9 @@ export function createViewerModule(deps = {}) {
   let activeElement = null;
   let dragTarget = null;
   let toolbar = null;
-  let lastToolbarX = 0;
-  let lastToolbarY = 0;
+  let zoomLabelEl = null;
+  let lastToolbarLeft = '';
+  let lastToolbarBottom = '';
   let lastHref = typeof location !== 'undefined' ? location.href : '';
 
   let unsubRouter = null;
@@ -196,8 +214,12 @@ export function createViewerModule(deps = {}) {
     if (rect.width < window.innerWidth * 0.6 || rect.height < window.innerHeight * 0.6) {
       return false;
     }
-    if (dialog.querySelector('[data-testid="tweetTextarea_0"]')) {
-      return false;
+    const sidebar = getSidebar(dialog);
+    const composers = dialog.querySelectorAll('[data-testid="tweetTextarea_0"]');
+    for (let i = 0; i < composers.length; i++) {
+      if (!sidebar || !sidebar.contains(composers[i])) {
+        return false;
+      }
     }
     return Boolean(
       dialog.querySelector('img[src*="twimg.com"], div[style*="background-image"][style*="twimg.com"]')
@@ -222,7 +244,7 @@ export function createViewerModule(deps = {}) {
       const d = dialogs[i];
       if (seen.has(d)) continue;
       seen.add(d);
-      if (d.closest('#xtk-root')) continue;
+      if (d.closest('.xtb-overlay, .xtb-ui')) continue;
       const r = d.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) continue;
 
@@ -394,23 +416,52 @@ export function createViewerModule(deps = {}) {
     return null;
   }
 
+  function updateZoomLabel() {
+    if (!zoomLabelEl) return;
+    zoomLabelEl.textContent = formatZoomPercent(state.scale);
+  }
+
   function updateToolbarPosition(modal) {
     if (!toolbar || !modal) return;
     const anchor = getAnchorPoint(modal);
-    const targetX = anchor ? anchor.x : window.innerWidth / 2;
-    const targetY = anchor ? window.innerHeight - anchor.y + 10 : 40;
-    if (Math.abs(targetX - lastToolbarX) < 0.5 && Math.abs(targetY - lastToolbarY) < 0.5) return;
-    toolbar.style.left = targetX + 'px';
-    toolbar.style.bottom = targetY + 'px';
-    lastToolbarX = targetX;
-    lastToolbarY = targetY;
+    const viewportCenter = window.innerWidth / 2;
+    const targetX = anchor ? anchor.x : viewportCenter;
+    const needsOffset = Math.abs(targetX - viewportCenter) > 4;
+    const nextLeft = needsOffset ? `${Math.round(targetX)}px` : '';
+    if (nextLeft !== lastToolbarLeft) {
+      if (nextLeft) {
+        toolbar.style.setProperty('left', nextLeft);
+      } else {
+        toolbar.style.removeProperty('left');
+      }
+      lastToolbarLeft = nextLeft;
+    }
+
+    let nextBottom = '';
+    const actionGroup = getActionGroup(modal);
+    if (actionGroup) {
+      const rect = actionGroup.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const rectBottom = Number.isFinite(rect.bottom) ? rect.bottom : rect.top + rect.height;
+        if (rectBottom > window.innerHeight - 84) {
+          nextBottom = `${Math.max(24, Math.round(window.innerHeight - rect.top + 12))}px`;
+        }
+      }
+    }
+    if (nextBottom !== lastToolbarBottom) {
+      if (nextBottom) {
+        toolbar.style.setProperty('bottom', nextBottom);
+      } else {
+        toolbar.style.removeProperty('bottom');
+      }
+      lastToolbarBottom = nextBottom;
+    }
   }
 
   function syncToolbarVisibility() {
     if (!toolbar) return;
     const visible = active && enabled && !pausedForSubDialog && !menuOpen;
-    toolbar.style.opacity = visible ? '1' : '0';
-    toolbar.style.pointerEvents = visible ? 'auto' : 'none';
+    toolbar.hidden = !visible;
   }
 
   function elevateUI(modal) {
@@ -419,7 +470,7 @@ export function createViewerModule(deps = {}) {
     const layoutRow = modal.firstElementChild;
 
     if (sidebar) {
-      put(sidebar, 'z-index', String(Z_INDEX.VW_MODAL_SIDEBAR), 'important');
+      put(sidebar, 'z-index', String(MODAL_Z_SIDEBAR), 'important');
       if (window.getComputedStyle(sidebar).position === 'static') {
         put(sidebar, 'position', 'relative', 'important');
       }
@@ -440,7 +491,7 @@ export function createViewerModule(deps = {}) {
         if (!p || !p.style || p === modal || p === layoutRow) break;
         if (sidebar && p.parentElement === sidebar.parentElement) break;
         if (activeElement && (p === activeElement || p.contains(activeElement))) break;
-        put(p, 'z-index', String(Z_INDEX.VW_MODAL_CONTROLS), 'important');
+        put(p, 'z-index', String(MODAL_Z_CONTROLS), 'important');
         if (window.getComputedStyle(p).position === 'static') {
           put(p, 'position', 'relative', 'important');
         }
@@ -470,7 +521,7 @@ export function createViewerModule(deps = {}) {
       if (r.width === 0 || r.height === 0 || r.width > 90) return;
       put(el, 'background-color', 'rgba(0,0,0,0.5)', 'important');
       put(el, 'border-radius', '9999px', 'important');
-      put(el, 'z-index', String(Z_INDEX.VW_MODAL_CONTROLS), 'important');
+      put(el, 'z-index', String(MODAL_Z_CONTROLS), 'important');
       if (window.getComputedStyle(el).position === 'static') {
         put(el, 'position', 'relative', 'important');
       }
@@ -480,7 +531,7 @@ export function createViewerModule(deps = {}) {
         if (!p || !p.style || p === modal || p === layoutRow) break;
         if (sidebar && p.parentElement === sidebar.parentElement) break;
         if (activeElement && (p === activeElement || p.contains(activeElement))) break;
-        put(p, 'z-index', String(Z_INDEX.VW_MODAL_CONTROLS), 'important');
+        put(p, 'z-index', String(MODAL_Z_CONTROLS), 'important');
         track(p);
         p = p.parentElement;
       }
@@ -542,16 +593,16 @@ export function createViewerModule(deps = {}) {
           sibling.querySelector('div[style*="background-image"]')
         ) {
           if (transformed) {
-            sibling.dataset.fusionHidden = 'true';
+            sibling.dataset.xtbViewerHidden = 'true';
             put(sibling, 'opacity', '0', 'important');
             put(sibling, 'visibility', 'hidden', 'important');
             put(sibling, 'pointer-events', 'none', 'important');
             track(sibling);
-          } else if (sibling.dataset.fusionHidden) {
+          } else if (sibling.dataset.xtbViewerHidden) {
             restoreProp(sibling, 'opacity');
             restoreProp(sibling, 'visibility');
             restoreProp(sibling, 'pointer-events');
-            delete sibling.dataset.fusionHidden;
+            delete sibling.dataset.xtbViewerHidden;
           }
         }
       }
@@ -559,6 +610,7 @@ export function createViewerModule(deps = {}) {
   }
 
   function updateTransform() {
+    updateZoomLabel();
     const modal = activeModal && activeModal.isConnected ? activeModal : getModalContainer();
     if (!modal) return;
     const target = ensureActiveElement(modal);
@@ -585,7 +637,7 @@ export function createViewerModule(deps = {}) {
 
     put(target, 'transform', combined);
     put(target, 'transition', state.isDragging ? 'none' : 'transform 0.1s linear');
-    put(target, 'z-index', String(Z_INDEX.VW_ACTIVE_MEDIA));
+    put(target, 'z-index', String(MODAL_Z_ACTIVE_MEDIA));
     track(target);
     hideSiblings(target, modal);
     if (target.tagName === 'DIV' && target.style.backgroundImage) {
@@ -597,15 +649,17 @@ export function createViewerModule(deps = {}) {
     unbindDrag();
     restoreAllStyles();
     touchedElements.forEach((el) => {
-      if (el && el.dataset) delete el.dataset.fusionHidden;
+      if (el && el.dataset) delete el.dataset.xtbViewerHidden;
     });
     touchedElements.clear();
     baseTransforms = new WeakMap();
     state = createInitialState();
+    updateZoomLabel();
   }
 
   function reset() {
     state = createInitialState();
+    updateZoomLabel();
     const modal = activeModal && activeModal.isConnected ? activeModal : getModalContainer();
     if (activeElement) {
       if (modal) hideSiblings(activeElement, modal);
@@ -624,7 +678,7 @@ export function createViewerModule(deps = {}) {
 
   function applyStepZoom(delta) {
     retargetIfUntransformed();
-    let next = state.scale + delta;
+    let next = Math.round((state.scale + delta) * 10000) / 10000;
     next = Math.max(SCALE_MIN, Math.min(SCALE_MAX, next));
     if (Math.abs(next - 1) <= SCALE_SNAP_EPSILON) next = 1;
     state.scale = next;
@@ -659,6 +713,14 @@ export function createViewerModule(deps = {}) {
     }
   }
 
+  function onDoubleClick(e) {
+    if (!enabled || !active || pausedForSubDialog || menuOpen) return;
+    if (!isTransformedState(state)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    reset();
+  }
+
   function bindDrag(el) {
     if (!el || dragTarget === el) return;
     unbindDrag();
@@ -666,12 +728,14 @@ export function createViewerModule(deps = {}) {
     put(el, 'cursor', 'grab');
     track(el);
     el.addEventListener('pointerdown', onPointerDown);
+    el.addEventListener('dblclick', onDoubleClick);
   }
 
   function unbindDrag() {
     if (!dragTarget) return;
     try {
       dragTarget.removeEventListener('pointerdown', onPointerDown);
+      dragTarget.removeEventListener('dblclick', onDoubleClick);
     } catch {}
     dragTarget = null;
   }
@@ -762,9 +826,29 @@ export function createViewerModule(deps = {}) {
     updateTransform();
   }
 
+  function isEditableTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (el.isContentEditable) return true;
+    const ce = el.getAttribute?.('contenteditable');
+    if (ce === '' || ce === 'true' || ce === 'plaintext-only') return true;
+    if (el.getAttribute?.('role') === 'textbox') return true;
+    if (typeof el.closest === 'function') {
+      return Boolean(el.closest('[contenteditable="true"], [contenteditable=""], [role="textbox"]'));
+    }
+    return false;
+  }
+
   function onKeyDown(e) {
     if (!enabled || !active || pausedForSubDialog || menuOpen) return;
-    if (e.key === 'Escape') reset();
+    if (e.key !== 'Escape') return;
+    if (isEditableTarget(e.target)) return;
+    if (!isTransformedState(state)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation?.();
+    e.stopPropagation?.();
+    reset();
   }
 
   function bindWindowListeners() {
@@ -776,7 +860,7 @@ export function createViewerModule(deps = {}) {
     window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('click', onWindowClickCapture, true);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', scheduleLayoutUpdate);
   }
 
@@ -789,77 +873,108 @@ export function createViewerModule(deps = {}) {
     window.removeEventListener('pointercancel', onPointerCancel);
     window.removeEventListener('blur', onWindowBlur);
     window.removeEventListener('click', onWindowClickCapture, true);
-    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', scheduleLayoutUpdate);
+  }
+
+  function createToolbarButton(iconMarkup, label, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'xtb-viewerbar__btn';
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+    const svg = createSvgEl(iconMarkup, '', document);
+    if (svg) btn.appendChild(svg);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
+  }
+
+  function createToolbarSep() {
+    const sep = document.createElement('span');
+    sep.className = 'xtb-viewerbar__sep';
+    sep.setAttribute('aria-hidden', 'true');
+    return sep;
   }
 
   function createToolbar() {
     if (toolbar && toolbar.isConnected) return toolbar;
-    const existing = document.getElementById('x-fusion-toolbar');
-    if (existing) {
-      toolbar = existing;
-      toolbar.style.zIndex = String(Z_INDEX.VW_TOOLBAR);
-      return toolbar;
+    const orphan = document.querySelector('.xtb-viewerbar');
+    if (orphan && orphan !== toolbar) {
+      try { orphan.remove(); } catch {}
     }
 
     toolbar = document.createElement('div');
-    toolbar.id = 'x-fusion-toolbar';
+    toolbar.className = 'xtb-viewerbar';
     toolbar.setAttribute('role', 'toolbar');
     toolbar.setAttribute('aria-label', L('看图增强工具栏', 'Image viewer toolbar'));
-    toolbar.style.cssText =
-      `position: fixed; transform: translateX(-50%); z-index: ${Z_INDEX.VW_TOOLBAR}; ` +
-      'background: rgba(0, 0, 0, 0.45); padding: 8px 25px; border-radius: 50px; ' +
-      'display: flex; gap: 25px; align-items: center; backdrop-filter: blur(8px); ' +
-      '-webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.15); ' +
-      'opacity: 0; pointer-events: none; transition: opacity 0.2s;';
+    toolbar.hidden = true;
+    toolbar.addEventListener('click', (e) => e.stopPropagation());
 
-    const btns = [
-      {
-        t: '⟲',
-        label: L('逆时针旋转 90°', 'Rotate left 90°'),
-        f: () => applyStepRotate(-90)
-      },
-      {
-        t: '－',
-        label: L('缩小', 'Zoom out'),
-        f: () => applyStepZoom(-0.2)
-      },
-      {
-        t: 'RESET',
-        label: L('重置', 'Reset'),
-        f: reset,
-        s: 'font-size: 11px; font-weight: bold;'
-      },
-      {
-        t: '＋',
-        label: L('放大', 'Zoom in'),
-        f: () => applyStepZoom(0.2)
-      },
-      {
-        t: '⟳',
-        label: L('顺时针旋转 90°', 'Rotate right 90°'),
-        f: () => applyStepRotate(90)
-      }
-    ];
+    zoomLabelEl = document.createElement('span');
+    zoomLabelEl.className = 'xtb-viewerbar__zoom';
+    zoomLabelEl.textContent = formatZoomPercent(state.scale);
 
-    btns.forEach((b) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = b.t;
-      btn.setAttribute('aria-label', b.label);
-      btn.title = b.label;
-      btn.style.cssText =
-        'background: transparent; border: 0; padding: 0; line-height: 1; ' +
-        `color: rgba(255, 255, 255, 0.9); cursor: pointer; font-size: 22px; user-select: none; ${b.s || ''}`;
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        b.f();
-      });
-      toolbar.appendChild(btn);
-    });
+    toolbar.appendChild(createToolbarButton(ICONS.zoomOut, L('缩小', 'Zoom out'), () => applyStepZoom(-0.2)));
+    toolbar.appendChild(zoomLabelEl);
+    toolbar.appendChild(createToolbarButton(ICONS.zoomIn, L('放大', 'Zoom in'), () => applyStepZoom(0.2)));
+    toolbar.appendChild(createToolbarSep());
+    toolbar.appendChild(createToolbarButton(ICONS.rotLeft, L('逆时针旋转 90°', 'Rotate left 90°'), () => applyStepRotate(-90)));
+    toolbar.appendChild(createToolbarButton(ICONS.rotRight, L('顺时针旋转 90°', 'Rotate right 90°'), () => applyStepRotate(90)));
+    toolbar.appendChild(createToolbarSep());
+    toolbar.appendChild(createToolbarButton(ICONS.reset, L('重置', 'Reset'), reset));
 
     (document.body || document.documentElement).appendChild(toolbar);
     return toolbar;
+  }
+
+  function buildPane(paneBody) {
+    if (!paneBody) return;
+    const doc = paneBody.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
+
+    const section = buildSection(paneBody, L('交互说明', 'Controls'));
+    const items = [
+      {
+        label: L('滚轮缩放', 'Scroll to zoom'),
+        hint: L('在大图区域滚动鼠标滚轮，平滑放大或缩小当前图片。', 'Scroll over the photo stage to zoom in or out smoothly.')
+      },
+      {
+        label: L('左键拖拽平移', 'Drag to pan'),
+        hint: L('按住鼠标左键拖动图片，放大后自由查看细节。', 'Hold the left mouse button to pan freely across zoomed photos.')
+      },
+      {
+        label: L('双击或点重置复原', 'Double-click or reset'),
+        hint: L('双击已变换的图片、按 Esc 或点击重置钮恢复默认视图。', 'Double-click a transformed photo, press Esc, or click Reset to restore.')
+      },
+      {
+        label: L('左右旋转 90°', 'Rotate 90°'),
+        hint: L('点击底部看图工具栏的旋转按钮，逆时针或顺时针旋转。', 'Use the bottom viewer bar to rotate counterclockwise or clockwise.')
+      }
+    ];
+
+    for (const item of items) {
+      const row = doc.createElement('div');
+      row.className = 'xtb-row';
+
+      const textWrap = doc.createElement('div');
+      textWrap.className = 'xtb-row__text';
+
+      const labelEl = doc.createElement('span');
+      labelEl.className = 'xtb-row__label';
+      labelEl.textContent = item.label;
+
+      const hintEl = doc.createElement('span');
+      hintEl.className = 'xtb-row__hint';
+      hintEl.textContent = item.hint;
+
+      textWrap.appendChild(labelEl);
+      textWrap.appendChild(hintEl);
+      row.appendChild(textWrap);
+      section.appendChild(row);
+    }
   }
 
   function refreshActiveView() {
@@ -1027,9 +1142,10 @@ export function createViewerModule(deps = {}) {
 
     ensureActiveElement(modal);
     elevateUI(modal);
-    lastToolbarX = 0;
-    lastToolbarY = 0;
+    lastToolbarLeft = '';
+    lastToolbarBottom = '';
     updateToolbarPosition(modal);
+    updateZoomLabel();
     syncToolbarVisibility();
   }
 
@@ -1048,11 +1164,12 @@ export function createViewerModule(deps = {}) {
     suppressNextClick = false;
 
     if (toolbar) {
-      toolbar.style.opacity = '0';
-      toolbar.style.pointerEvents = 'none';
+      toolbar.hidden = true;
+      toolbar.style.removeProperty('left');
+      toolbar.style.removeProperty('bottom');
     }
-    lastToolbarX = 0;
-    lastToolbarY = 0;
+    lastToolbarLeft = '';
+    lastToolbarBottom = '';
 
     forceCleanup();
     activeElement = null;
@@ -1120,7 +1237,7 @@ export function createViewerModule(deps = {}) {
 
   function setEnabled(v) {
     enabled = Boolean(v);
-    store.set(STORAGE_KEYS.VW_ENABLED, enabled ? '1' : '0');
+    store.set(STORAGE_KEYS.VIEWER_ENABLED, enabled ? '1' : '0');
     if (enabled) {
       syncRoute();
     } else {
@@ -1159,6 +1276,9 @@ export function createViewerModule(deps = {}) {
 
   function onMenuToggle(open) {
     menuOpen = Boolean(open);
+    if (menuOpen && state.isDragging) {
+      finishDrag(null, false);
+    }
     syncToolbarVisibility();
   }
 
@@ -1174,6 +1294,7 @@ export function createViewerModule(deps = {}) {
       try { toolbar.remove(); } catch {}
       toolbar = null;
     }
+    zoomLabelEl = null;
   }
 
   return {
@@ -1181,10 +1302,16 @@ export function createViewerModule(deps = {}) {
     get name() {
       return L('看图增强', 'Image Viewer');
     },
-    icon: ICONS.viewer,
-    hasMenu: false,
+    get desc() {
+      return L(
+        '在 X 大图弹窗中支持滚轮缩放、自由拖拽与 90° 旋转。',
+        'Zoom, pan, and rotate images smoothly inside X photo modals.'
+      );
+    },
+    icon: 'viewer',
     isEnabled: () => enabled,
     setEnabled,
+    buildPane,
     init,
     tick,
     onMenuToggle,

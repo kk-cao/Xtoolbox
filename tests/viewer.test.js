@@ -5,6 +5,7 @@ import {
   computeDragMoved,
   computeNextScale,
   isTransformedState,
+  formatZoomPercent,
   createViewerModule
 } from '../src/modules/viewer/index.js';
 import { STORAGE_KEYS, createStorage } from '../src/core/shared.js';
@@ -40,7 +41,6 @@ test('computeDragMoved: accumulates displacement from pointerdown origin across 
 });
 
 test('computeNextScale: applies capped exponential step, clamps [0.1, 8], and snaps near 1', () => {
-  // Zoom in (deltaY < 0) and zoom out (deltaY > 0)
   const zoomedIn = computeNextScale(1, -100, 0);
   const zoomedOut = computeNextScale(1, 100, 0);
   assert.ok(zoomedIn > 1 && zoomedIn < 1.3);
@@ -48,7 +48,6 @@ test('computeNextScale: applies capped exponential step, clamps [0.1, 8], and sn
 
   // Symmetric zoom in + zoom out snaps cleanly back to exact 1
   assert.equal(computeNextScale(zoomedIn, 100, 0), 1);
-  // Values within +/-0.005 of 1 snap to 1
   assert.equal(computeNextScale(1.003, 0, 0), 1);
   assert.equal(computeNextScale(0.997, 0, 0), 1);
 
@@ -74,7 +73,7 @@ test('computeNextScale: applies capped exponential step, clamps [0.1, 8], and sn
   assert.equal(s, 0.1);
 });
 
-test('isTransformedState: ignores floating-point noise around 1 and detects pure rotation/pan', () => {
+test('isTransformedState & formatZoomPercent: detect transforms cleanly and format percentages', () => {
   assert.equal(isTransformedState({ scale: 1, x: 0, y: 0, rotate: 0 }), false);
   assert.equal(isTransformedState({ scale: 0.999999, x: 0, y: 0, rotate: 0 }), false);
   assert.equal(isTransformedState({ scale: 1.004, x: 0, y: 0, rotate: 0 }), false);
@@ -87,6 +86,11 @@ test('isTransformedState: ignores floating-point noise around 1 and detects pure
   assert.equal(isTransformedState({ scale: 1, x: 0, y: -2, rotate: 0 }), true);
   assert.equal(isTransformedState({ scale: 1.01, x: 0, y: 0, rotate: 0 }), true);
   assert.equal(isTransformedState({ scale: 0.99, x: 0, y: 0, rotate: 0 }), true);
+
+  assert.equal(formatZoomPercent(1), '100%');
+  assert.equal(formatZoomPercent(1.2), '120%');
+  assert.equal(formatZoomPercent(0.854), '85%');
+  assert.equal(formatZoomPercent(NaN), '100%');
 });
 
 test('isPhotoRoute: matches photo routes with optional query and rejects non-photo paths', () => {
@@ -97,14 +101,12 @@ test('isPhotoRoute: matches photo routes with optional query and rejects non-pho
   assert.equal(isPhotoRoute('/u/header_photo'), true);
   assert.equal(isPhotoRoute('/u/header_photo/'), true);
 
-  // Query string handling (both URL.pathname and raw path with ?s=20)
   const urlPath = new URL('https://x.com/u/status/1/photo/1?s=20').pathname;
   assert.equal(isPhotoRoute(urlPath), true);
   assert.equal(isPhotoRoute('/u/status/1/photo/1?s=20'), true);
   assert.equal(isPhotoRoute('/u/photo?s=20'), true);
   assert.equal(isPhotoRoute('/u/header_photo?s=20'), true);
 
-  // Must not false-match similar paths
   assert.equal(isPhotoRoute('/photograph'), false);
   assert.equal(isPhotoRoute('/u/photograph'), false);
   assert.equal(isPhotoRoute('/u/status/1/photograph'), false);
@@ -114,38 +116,36 @@ test('isPhotoRoute: matches photo routes with optional query and rejects non-pho
   assert.equal(isPhotoRoute(''), false);
 });
 
-test('createViewerModule: honors default-enabled truth table and persists toggle via storage', () => {
+test('createViewerModule: honors v1 contract, default-enabled truth table, and VIEWER_ENABLED persistence', () => {
   const hist = createMockHistoryEnv('https://x.com/home');
   const routeBus = createRouter(hist.pageWindow, hist.win);
 
-  // Missing key => enabled === true (default on for both new & existing users)
   const backingEmpty = createMockStorage({});
   const modDefault = createViewerModule({ storage: createStorage(backingEmpty), router: routeBus });
   assert.equal(modDefault.id, 'viewer');
-  assert.equal(modDefault.hasMenu, false);
+  assert.equal(modDefault.icon, 'viewer');
+  assert.equal(typeof modDefault.buildPane, 'function');
+  assert.equal('hasMenu' in modDefault, false);
+  assert.equal('subtitle' in modDefault, false);
   assert.equal(modDefault.isEnabled(), true);
 
-  // Explicit '0' => disabled
-  const backingOff = createMockStorage({ [STORAGE_KEYS.VW_ENABLED]: '0' });
+  const backingOff = createMockStorage({ [STORAGE_KEYS.VIEWER_ENABLED]: '0' });
   const modOff = createViewerModule({ storage: createStorage(backingOff), router: routeBus });
   assert.equal(modOff.isEnabled(), false);
 
-  // Toggle writes '0' / '1' via storage wrapper
   modDefault.setEnabled(false);
   assert.equal(modDefault.isEnabled(), false);
-  assert.equal(backingEmpty.getItem(STORAGE_KEYS.VW_ENABLED), '0');
+  assert.equal(backingEmpty.getItem(STORAGE_KEYS.VIEWER_ENABLED), '0');
 
   modDefault.setEnabled(true);
   assert.equal(modDefault.isEnabled(), true);
-  assert.equal(backingEmpty.getItem(STORAGE_KEYS.VW_ENABLED), '1');
-
-  assert.equal('subtitle' in modDefault, false);
+  assert.equal(backingEmpty.getItem(STORAGE_KEYS.VIEWER_ENABLED), '1');
 
   modDefault.destroy();
   modOff.destroy();
 });
 
-test('createViewerModule: name getter reflects runtime html[lang] changes without subtitle', () => {
+test('createViewerModule: name & desc getters reflect runtime html[lang] changes', () => {
   const prevDoc = globalThis.document;
   const docStub = { documentElement: { lang: 'en', getAttribute: (k) => (k === 'lang' ? docStub.documentElement.lang : '') } };
   globalThis.document = docStub;
@@ -156,10 +156,11 @@ test('createViewerModule: name getter reflects runtime html[lang] changes withou
       router: createRouter(hist.pageWindow, hist.win)
     });
     assert.equal(mod.name, 'Image Viewer');
-    assert.equal('subtitle' in mod, false);
+    assert.equal(mod.desc, 'Zoom, pan, and rotate images smoothly inside X photo modals.');
 
     docStub.documentElement.lang = 'zh-CN';
     assert.equal(mod.name, '看图增强');
+    assert.equal(mod.desc, '在 X 大图弹窗中支持滚轮缩放、自由拖拽与 90° 旋转。');
     mod.destroy();
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
@@ -216,18 +217,26 @@ function createMiniDom(initialUrl) {
     return style;
   }
 
+  let doc;
+
   function makeEl(tag, opts = {}) {
     const attrs = new Map(Object.entries(opts.attrs || {}));
     const listeners = new Map();
+    let htmlContent = '';
     const el = {
       nodeType: 1,
       tagName: tag.toUpperCase(),
       id: opts.id || '',
+      textContent: opts.textContent || '',
+      hidden: Boolean(opts.hidden),
       parentElement: null,
       children: [],
       dataset: {},
       style: makeStyle(),
       isConnected: true,
+      get ownerDocument() { return doc; },
+      get className() { return attrs.get('class') || ''; },
+      set className(v) { attrs.set('class', String(v)); },
       _rect: opts.rect || { left: 0, top: 0, width: 0, height: 0 },
       _computed: opts.computed || {
         opacity: '1',
@@ -242,6 +251,15 @@ function createMiniDom(initialUrl) {
       get offsetWidth() { return this._rect.width; },
       get offsetHeight() { return this._rect.height; },
       get firstElementChild() { return this.children[0] || null; },
+      get innerHTML() { return htmlContent; },
+      set innerHTML(val) {
+        htmlContent = String(val);
+        if (el.tagName === 'TEMPLATE') {
+          const svg = makeEl('svg');
+          svg._rawMarkup = htmlContent;
+          el.content = { firstElementChild: svg };
+        }
+      },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       setAttribute(k, v) { attrs.set(k, String(v)); },
       appendChild(child) {
@@ -279,7 +297,10 @@ function createMiniDom(initialUrl) {
       matches(selector) {
         return selector.split(',').some((raw) => {
           const s = raw.trim();
-          if (s === '#xtk-root') return el.id === 'xtk-root';
+          if (s.startsWith('.')) {
+            const clsList = (el.className || '').split(/\s+/).filter(Boolean);
+            return clsList.includes(s.slice(1));
+          }
           if (s === 'article') return el.tagName === 'ARTICLE';
           if (s === 'img') return el.tagName === 'IMG';
           if (s === 'button') return el.tagName === 'BUTTON';
@@ -289,7 +310,11 @@ function createMiniDom(initialUrl) {
           if (s === '[data-testid="tweetTextarea_0"]') return el.getAttribute('data-testid') === 'tweetTextarea_0';
           if (s === '[data-testid="app-bar-close"]') return el.getAttribute('data-testid') === 'app-bar-close';
           if (s === '[data-testid="sidebarColumn"]') return el.getAttribute('data-testid') === 'sidebarColumn';
+          if (s === '[data-testid="like"]') return el.getAttribute('data-testid') === 'like';
           if (s === '[role="group"]') return el.getAttribute('role') === 'group';
+          if (s === '[role="textbox"]') return el.getAttribute('role') === 'textbox';
+          if (s === '[contenteditable="true"]') return el.getAttribute('contenteditable') === 'true';
+          if (s === '[contenteditable=""]') return el.getAttribute('contenteditable') === '';
           return false;
         });
       },
@@ -335,7 +360,7 @@ function createMiniDom(initialUrl) {
   const layers = makeEl('div', { id: 'layers' });
   body.appendChild(layers);
 
-  const doc = {
+  doc = {
     documentElement: docEl,
     body,
     createElement: (tag) => makeEl(tag),
@@ -358,19 +383,77 @@ function createMiniDom(initialUrl) {
     innerHeight: 900,
     location: locationObj,
     getComputedStyle: (el) => el._computed || {},
-    addEventListener(type, fn) {
-      if (!winListeners.has(type)) winListeners.set(type, new Set());
-      winListeners.get(type).add(fn);
+    addEventListener(type, fn, opts) {
+      const capture = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push({ fn, capture });
     },
-    removeEventListener(type, fn) {
-      winListeners.get(type)?.delete(fn);
+    removeEventListener(type, fn, opts) {
+      const capture = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+      const list = winListeners.get(type);
+      if (!list) return;
+      winListeners.set(type, list.filter((item) => !(item.fn === fn && item.capture === capture)));
+    },
+    getListeners(type) {
+      return (winListeners.get(type) || []).slice();
+    },
+    dispatch(type, evt = {}) {
+      let prevented = false;
+      let stopped = false;
+      let stoppedImmediate = false;
+      const event = {
+        preventDefault() { prevented = true; },
+        stopPropagation() { stopped = true; },
+        stopImmediatePropagation() { stoppedImmediate = true; },
+        ...evt
+      };
+      for (const item of (winListeners.get(type) || []).slice()) {
+        item.fn(event);
+        if (stoppedImmediate) break;
+      }
+      return { prevented, stopped, stoppedImmediate, event };
     }
   };
 
   return { makeEl, doc, body, layers, win, locationObj };
 }
 
-test('createViewerModule: carousel switch retargets slide2 before toolbar transform & recheck, excludes ALT button in elevateUI, and ignores nested/hovercard dialogs', async () => {
+test('createViewerModule: buildPane renders clean DESIGN 4.4 section & rows without dashes', () => {
+  const prevDoc = globalThis.document;
+  const dom = createMiniDom('https://x.com/home');
+  globalThis.document = dom.doc;
+  try {
+    const hist = createMockHistoryEnv('https://x.com/home');
+    const mod = createViewerModule({
+      storage: createStorage(createMockStorage({})),
+      router: createRouter(hist.pageWindow, hist.win)
+    });
+    const paneBody = dom.makeEl('div', { attrs: { class: 'xtb-pane' } });
+    mod.buildPane(paneBody);
+
+    const section = paneBody.querySelector('.xtb-section');
+    assert.ok(section, 'should render .xtb-section');
+    const title = section.querySelector('.xtb-section__title');
+    assert.equal(title?.textContent, '交互说明');
+
+    const rows = section.querySelectorAll('.xtb-row');
+    assert.equal(rows.length, 4);
+    const labels = rows.map((r) => r.querySelector('.xtb-row__label')?.textContent);
+    assert.deepEqual(labels, ['滚轮缩放', '左键拖拽平移', '双击或点重置复原', '左右旋转 90°']);
+    for (const r of rows) {
+      const hint = r.querySelector('.xtb-row__hint')?.textContent || '';
+      assert.ok(hint.length > 0);
+      assert.equal(hint.includes('—'), false, 'must not use em-dash in copy');
+    }
+
+    mod.destroy();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});
+
+test('createViewerModule: renders DESIGN 4.5 .xtb-viewerbar, updates zoom %, handles dblclick reset, carousel retarget, elevateUI & dialog guards', async () => {
   const prevWin = globalThis.window;
   const prevDoc = globalThis.document;
   const prevLoc = globalThis.location;
@@ -384,7 +467,7 @@ test('createViewerModule: carousel switch retargets slide2 before toolbar transf
   const routeBus = createRouter(hist.pageWindow, hist.win);
   routeBus.start();
 
-  // Build photo modal with carousel (slide1 centered, slide2 offscreen right), ALT btn inside slide1, close btn, sidebar, nested dialog, and non-modal hovercard
+  // Build photo modal with carousel (slide1 centered, slide2 offscreen right), ALT btn inside slide1, close btn, sidebar, nested dialog, Xtoolbox overlay dialog, and non-modal hovercard
   const modal = dom.makeEl('div', {
     attrs: { role: 'dialog', 'aria-modal': 'true' },
     rect: { left: 0, top: 0, width: 1400, height: 900 }
@@ -441,6 +524,18 @@ test('createViewerModule: carousel switch retargets slide2 before toolbar transf
   });
   dom.layers.appendChild(hoverCard);
 
+  // Xtoolbox own control center overlay dialog must be ignored by inspectDialogs()
+  const xtbOverlay = dom.makeEl('div', {
+    attrs: { class: 'xtb-overlay xtb-ui' },
+    rect: { left: 0, top: 0, width: 1400, height: 900 }
+  });
+  const xtbModal = dom.makeEl('section', {
+    attrs: { class: 'xtb-modal', role: 'dialog', 'aria-modal': 'true' },
+    rect: { left: 380, top: 210, width: 640, height: 480 }
+  });
+  xtbOverlay.appendChild(xtbModal);
+  dom.body.appendChild(xtbOverlay);
+
   const mod = createViewerModule({
     storage: createStorage(createMockStorage({})),
     router: routeBus
@@ -449,15 +544,46 @@ test('createViewerModule: carousel switch retargets slide2 before toolbar transf
   try {
     mod.init();
 
-    const toolbar = dom.doc.getElementById('x-fusion-toolbar');
-    assert.ok(toolbar, 'toolbar should be created on photo route');
-    // Nested dialog + small non-modal hovercard must NOT pause viewer
-    assert.equal(toolbar.style.opacity, '1');
+    const toolbar = dom.doc.querySelector('.xtb-viewerbar');
+    assert.ok(toolbar, '.xtb-viewerbar should be created on photo route');
+    assert.equal(dom.doc.getElementById('x-fusion-toolbar'), null);
+    assert.equal(toolbar.getAttribute('role'), 'toolbar');
+    assert.equal(toolbar.hidden, false, 'toolbar should be visible via hidden=false');
 
-    // elevateUI must skip ALT button inside activeElement and never elevate track containing activeElement to 20000
+    // No legacy inline chrome styles; only horizontal left offset when sidebar splits the stage
+    assert.equal(toolbar.style.getPropertyValue('background'), '');
+    assert.equal(toolbar.style.getPropertyValue('border-radius'), '');
+    assert.equal(toolbar.style.getPropertyValue('opacity'), '');
+    assert.equal(toolbar.style.getPropertyValue('bottom'), '');
+    assert.equal(toolbar.style.getPropertyValue('left'), '510px');
+
+    // Verify exact DESIGN 4.5 child layout (8 elements)
+    assert.equal(toolbar.children.length, 8);
+    const [zoomOutBtn, zoomLabel, zoomInBtn, sep1, rotLeftBtn, rotRightBtn, sep2, resetBtn] = toolbar.children;
+    assert.equal(zoomOutBtn.className, 'xtb-viewerbar__btn');
+    assert.match(zoomOutBtn.firstElementChild._rawMarkup, /M5 12h14/);
+    assert.equal(zoomLabel.className, 'xtb-viewerbar__zoom');
+    assert.equal(zoomLabel.textContent, '100%');
+    assert.equal(zoomInBtn.className, 'xtb-viewerbar__btn');
+    assert.match(zoomInBtn.firstElementChild._rawMarkup, /M12 5v14M5 12h14/);
+    assert.equal(sep1.className, 'xtb-viewerbar__sep');
+    assert.equal(rotLeftBtn.className, 'xtb-viewerbar__btn');
+    assert.match(rotLeftBtn.firstElementChild._rawMarkup, /M3 4v6h6/);
+    assert.equal(rotRightBtn.className, 'xtb-viewerbar__btn');
+    assert.match(rotRightBtn.firstElementChild._rawMarkup, /M21 4v6h-6/);
+    assert.equal(sep2.className, 'xtb-viewerbar__sep');
+    assert.equal(resetBtn.className, 'xtb-viewerbar__btn');
+    assert.match(resetBtn.firstElementChild._rawMarkup, /M4 9V4h5/);
+
+    // Control center open hides toolbar via hidden=true, close restores it
+    mod.onMenuToggle(true);
+    assert.equal(toolbar.hidden, true);
+    mod.onMenuToggle(false);
+    assert.equal(toolbar.hidden, false);
+
+    // elevateUI skips ALT button inside activeElement and never elevates track containing activeElement
     assert.equal(altBtn.style.getPropertyValue('z-index'), '');
     assert.equal(track.style.getPropertyValue('z-index'), '');
-    // Regular modal close button outside activeElement is elevated
     assert.equal(closeBtn.style.getPropertyValue('z-index'), '20000');
 
     // Route changes to /photo/2 at t=0ms while slide1 is still centered and slide2 is still offscreen
@@ -471,19 +597,23 @@ test('createViewerModule: carousel switch retargets slide2 before toolbar transf
     slide2._rect = { left: 200, top: 150, width: 600, height: 600 };
     img2._rect = { left: 200, top: 150, width: 600, height: 600 };
 
-    // Clicking toolbar '+' before 360ms must retarget slide2 BEFORE mutating scale so slide2 is NOT hidden
-    const zoomInBtn = toolbar.children[3];
+    // Clicking zoom-in before 360ms retargets slide2 BEFORE mutating scale & updates percentage readout
     zoomInBtn.dispatch('click');
     assert.match(slide2.style.getPropertyValue('transform'), /scale\(1\.2\)/);
+    assert.equal(zoomLabel.textContent, '120%');
     assert.equal(slide2.style.getPropertyValue('opacity'), '');
     assert.equal(slide1.style.getPropertyValue('opacity'), '0');
+
+    // Double-clicking transformed slide resets view & zoom percentage back to 100%
+    slide2.dispatch('dblclick');
+    assert.equal(slide2.style.getPropertyValue('transform'), '');
+    assert.equal(zoomLabel.textContent, '100%');
 
     // Switch back to /photo/1 (carousel slides after route microtask) and verify 360ms post-slide recheck binds drag to centered slide
     dom.locationObj.href = 'https://x.com/u/status/1/photo/1';
     hist.history.pushState({}, '', '/u/status/1/photo/1');
     await new Promise((r) => queueMicrotask(r));
 
-    // After pushState microtask, slide1 returns to center and slide2 exits right
     slide1._rect = { left: 200, top: 150, width: 600, height: 600 };
     img1._rect = { left: 200, top: 150, width: 600, height: 600 };
     slide2._rect = { left: 1600, top: 150, width: 600, height: 600 };
@@ -492,7 +622,7 @@ test('createViewerModule: carousel switch retargets slide2 before toolbar transf
     await new Promise((r) => setTimeout(r, 400));
     assert.equal(slide1.style.getPropertyValue('cursor'), 'grab');
 
-    // Opening a real modal reply dialog above photoModal must pause toolbar
+    // Opening a real modal reply dialog above photoModal must hide toolbar via hidden=true
     const replyDialog = dom.makeEl('div', {
       attrs: { role: 'dialog', 'aria-modal': 'true' },
       rect: { left: 400, top: 150, width: 600, height: 420 }
@@ -500,11 +630,171 @@ test('createViewerModule: carousel switch retargets slide2 before toolbar transf
     replyDialog.appendChild(dom.makeEl('div', { attrs: { 'data-testid': 'tweetTextarea_0' } }));
     dom.layers.appendChild(replyDialog);
 
-    // Re-sync via route or tick/reset -> simulate resize or route trigger
     dom.locationObj.href = 'https://x.com/u/status/1/photo/1?s=20';
     hist.history.pushState({}, '', '/u/status/1/photo/1?s=20');
     await new Promise((r) => queueMicrotask(r));
-    assert.equal(toolbar.style.opacity, '0');
+    assert.equal(toolbar.hidden, true);
+  } finally {
+    mod.destroy();
+    routeBus.destroy();
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevLoc === undefined) delete globalThis.location;
+    else globalThis.location = prevLoc;
+  }
+});
+
+test('createViewerModule: handles split-view sidebar tweetTextarea_0, avoids bottom actionGroup, and captures Escape only when transformed on non-editable target', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+
+  const dom = createMiniDom('https://x.com/u/status/1/photo/1');
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  globalThis.location = dom.locationObj;
+
+  const hist = createMockHistoryEnv('https://x.com/u/status/1/photo/1');
+  const routeBus = createRouter(hist.pageWindow, hist.win);
+  routeBus.start();
+
+  const modal = dom.makeEl('div', {
+    attrs: { role: 'dialog', 'aria-modal': 'true' },
+    rect: { left: 0, top: 0, width: 1400, height: 900 }
+  });
+  const layoutRow = dom.makeEl('div', { rect: { left: 0, top: 0, width: 1400, height: 900 } });
+  const stage = dom.makeEl('div', { rect: { left: 0, top: 0, width: 1000, height: 900 } });
+  const slide = dom.makeEl('div', { rect: { left: 200, top: 120, width: 600, height: 600 } });
+  const img = dom.makeEl('img', {
+    attrs: { src: 'https://pbs.twimg.com/media/split.jpg' },
+    rect: { left: 200, top: 120, width: 600, height: 600 }
+  });
+  slide.appendChild(img);
+  stage.appendChild(slide);
+
+  // Bottom native actionGroup inside photo stage (top=848, height=40 => bottom=888 > 900-84)
+  const actionGroup = dom.makeEl('div', {
+    attrs: { role: 'group' },
+    rect: { left: 250, top: 848, width: 500, height: 40 }
+  });
+  const likeBtn = dom.makeEl('button', {
+    attrs: { 'data-testid': 'like' },
+    rect: { left: 480, top: 852, width: 32, height: 32 }
+  });
+  actionGroup.appendChild(likeBtn);
+  stage.appendChild(actionGroup);
+
+  // Right sidebar containing inline reply composer [data-testid="tweetTextarea_0"]
+  const sidebar = dom.makeEl('div', {
+    attrs: { 'data-testid': 'sidebarColumn' },
+    rect: { left: 1020, top: 0, width: 380, height: 900 }
+  });
+  const sidebarComposer = dom.makeEl('div', {
+    attrs: { 'data-testid': 'tweetTextarea_0', role: 'textbox', contenteditable: 'true' },
+    rect: { left: 1040, top: 200, width: 320, height: 80 }
+  });
+  sidebar.appendChild(sidebarComposer);
+
+  layoutRow.appendChild(stage);
+  layoutRow.appendChild(sidebar);
+  modal.appendChild(layoutRow);
+  dom.layers.appendChild(modal);
+
+  const mod = createViewerModule({
+    storage: createStorage(createMockStorage({})),
+    router: routeBus
+  });
+
+  try {
+    mod.init();
+
+    // 1. Split-view photo modal with sidebar reply composer MUST still be recognized as photo modal
+    const toolbar = dom.doc.querySelector('.xtb-viewerbar');
+    assert.ok(toolbar, 'toolbar should be created even when sidebar contains tweetTextarea_0');
+    assert.equal(toolbar.hidden, false);
+
+    // 2. Toolbar must clear bottom native actionGroup: max(24, 900 - 848 + 12) = 64px, aligned to actionGroup center (500px)
+    assert.equal(toolbar.style.getPropertyValue('left'), '500px');
+    assert.equal(toolbar.style.getPropertyValue('bottom'), '64px');
+
+    // 3. keydown listener MUST be registered on capture phase
+    const keydownListeners = dom.win.getListeners('keydown');
+    assert.equal(keydownListeners.length, 1);
+    assert.equal(keydownListeners[0].capture, true);
+
+    // 4. Untransformed state: Escape MUST NOT be intercepted (passes through to X to close photo modal)
+    const escUntransformed = dom.win.dispatch('keydown', { key: 'Escape', target: dom.body });
+    assert.equal(escUntransformed.prevented, false);
+    assert.equal(escUntransformed.stoppedImmediate, false);
+    assert.equal(escUntransformed.stopped, false);
+
+    // Zoom in -> state becomes transformed
+    const zoomInBtn = toolbar.children[2];
+    const zoomLabel = toolbar.children[1];
+    zoomInBtn.dispatch('click');
+    assert.equal(zoomLabel.textContent, '120%');
+    assert.match(slide.style.getPropertyValue('transform'), /scale\(1\.2\)/);
+
+    // 5. Transformed state with editable target (sidebar composer): Escape MUST pass through & keep zoom
+    const escEditable = dom.win.dispatch('keydown', { key: 'Escape', target: sidebarComposer });
+    assert.equal(escEditable.prevented, false);
+    assert.equal(escEditable.stoppedImmediate, false);
+    assert.equal(zoomLabel.textContent, '120%');
+
+    // 6. Transformed state with control center open: Escape MUST pass through & keep zoom; active drag ends on open
+    slide.dispatch('pointerdown', { button: 0, clientX: 400, clientY: 400, pointerId: 1 });
+    assert.equal(slide.style.getPropertyValue('cursor'), 'grabbing');
+    mod.onMenuToggle(true);
+    assert.equal(toolbar.hidden, true);
+    assert.equal(slide.style.getPropertyValue('cursor'), 'grab');
+    const escMenuOpen = dom.win.dispatch('keydown', { key: 'Escape', target: dom.body });
+    assert.equal(escMenuOpen.prevented, false);
+    assert.equal(escMenuOpen.stoppedImmediate, false);
+    assert.equal(zoomLabel.textContent, '120%');
+    mod.onMenuToggle(false);
+    assert.equal(toolbar.hidden, false);
+
+    // 7. Transformed state with non-editable target & control center closed: Escape MUST intercept in capture & reset
+    const escTransformed = dom.win.dispatch('keydown', { key: 'Escape', target: dom.body });
+    assert.equal(escTransformed.prevented, true);
+    assert.equal(escTransformed.stoppedImmediate, true);
+    assert.equal(escTransformed.stopped, true);
+    assert.equal(zoomLabel.textContent, '100%');
+    assert.equal(slide.style.getPropertyValue('transform'), '');
+
+    // 8. Removing bottom actionGroup restores default CSS bottom (removes inline bottom)
+    actionGroup.remove();
+    dom.win.dispatch('resize');
+    assert.equal(toolbar.style.getPropertyValue('bottom'), '');
+
+    // 9. Standalone composer dialog (tweetTextarea_0 outside sidebar, even with an image) is NOT a photo dialog
+    dom.locationObj.href = 'https://x.com/home';
+    hist.history.pushState({}, '', '/home');
+    await new Promise((r) => queueMicrotask(r));
+    assert.equal(toolbar.hidden, true);
+    assert.equal(dom.win.getListeners('keydown').length, 0, 'capture keydown listener must be removed on teardown');
+
+    modal.remove();
+    const composeDialog = dom.makeEl('div', {
+      attrs: { role: 'dialog', 'aria-modal': 'true' },
+      rect: { left: 100, top: 50, width: 1200, height: 800 }
+    });
+    composeDialog.appendChild(dom.makeEl('div', {
+      attrs: { 'data-testid': 'tweetTextarea_0' },
+      rect: { left: 140, top: 100, width: 500, height: 120 }
+    }));
+    composeDialog.appendChild(dom.makeEl('img', {
+      attrs: { src: 'https://pbs.twimg.com/media/attach.jpg' },
+      rect: { left: 140, top: 240, width: 400, height: 300 }
+    }));
+    dom.layers.appendChild(composeDialog);
+
+    dom.locationObj.href = 'https://x.com/u/status/2/photo/1';
+    hist.history.pushState({}, '', '/u/status/2/photo/1');
+    await new Promise((r) => queueMicrotask(r));
+    assert.equal(toolbar.hidden, true, 'composer dialog with non-sidebar tweetTextarea_0 must not activate viewer');
   } finally {
     mod.destroy();
     routeBus.destroy();

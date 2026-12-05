@@ -24,7 +24,7 @@ function walkFiles(dir, predicate, acc = []) {
   return acc;
 }
 
-function assertBalancedCssBraces(css, label) {
+function assertCleanCss(css, label) {
   let depth = 0;
   let quote = null;
   let inComment = false;
@@ -66,12 +66,13 @@ function assertBalancedCssBraces(css, label) {
 
   assert.equal(inComment, false, `${label}: unclosed CSS comment`);
   assert.equal(depth, 0, `${label}: unbalanced CSS braces (remaining depth=${depth})`);
+  assert.equal(/transition\s*:\s*all\b/i.test(css), false, `${label}: forbidden "transition: all"`);
 }
 
 function stripJsComments(source) {
   let out = '';
   let i = 0;
-  let state = 'code'; // code | single | double | template | line | block
+  let state = 'code';
 
   while (i < source.length) {
     const ch = source[i];
@@ -113,7 +114,6 @@ function stripJsComments(source) {
       continue;
     }
 
-    // code state
     if (ch === '/' && next === '/') {
       state = 'line';
       i += 2;
@@ -133,8 +133,8 @@ function stripJsComments(source) {
   return out;
 }
 
-test('smoke 1: dist/x-neat.user.js header meets UserScript metadata contract', () => {
-  const userJs = fs.readFileSync(path.join(distDir, 'x-neat.user.js'), 'utf8');
+test('smoke 1: dist/xtoolbox.user.js header & bundle meet clean Xtoolbox contract', () => {
+  const userJs = fs.readFileSync(path.join(distDir, 'xtoolbox.user.js'), 'utf8');
   assert.ok(userJs.startsWith('// ==UserScript==\n'), 'first line must be // ==UserScript==');
 
   const endMarker = '// ==/UserScript==\n';
@@ -142,6 +142,8 @@ test('smoke 1: dist/x-neat.user.js header meets UserScript metadata contract', (
   assert.ok(endIdx > 0, 'missing // ==/UserScript== terminator');
   const header = userJs.slice(0, endIdx + endMarker.length);
 
+  assert.match(header, /^\/\/ @name\s+Xtoolbox$/m);
+  assert.match(header, new RegExp(`^// @version\\s+${pkg.version.replace(/\./g, '\\.')}$`, 'm'));
   assert.match(header, /^\/\/ @match\s+https:\/\/x\.com\/\*$/m);
   assert.match(header, /^\/\/ @match\s+https:\/\/twitter\.com\/\*$/m);
   assert.match(header, /^\/\/ @noframes$/m);
@@ -152,14 +154,23 @@ test('smoke 1: dist/x-neat.user.js header meets UserScript metadata contract', (
     assert.match(header, new RegExp(`^// @grant\\s+${grant}$`, 'm'), `missing @grant ${grant}`);
   }
 
-  assert.equal(header.includes('greasyfork.org/scripts/560078'), false);
-  assert.equal(header.includes('@downloadURL'), false);
-  assert.equal(header.includes('@updateURL'), false);
+  for (const forbidden of [
+    'X Neat',
+    '轻净',
+    'greasyfork',
+    '560078',
+    '@downloadURL',
+    '@updateURL',
+    '__xToolkit',
+    '__xShortMedia'
+  ]) {
+    assert.equal(userJs.includes(forbidden), false, `bundle must not contain "${forbidden}"`);
+  }
 });
 
-test('smoke 2: dist/x-neat.meta.js matches user.js header byte-for-byte and package version', () => {
-  const userJs = fs.readFileSync(path.join(distDir, 'x-neat.user.js'), 'utf8');
-  const metaJs = fs.readFileSync(path.join(distDir, 'x-neat.meta.js'), 'utf8');
+test('smoke 2: dist/xtoolbox.meta.js matches user.js header byte-for-byte and package version', () => {
+  const userJs = fs.readFileSync(path.join(distDir, 'xtoolbox.user.js'), 'utf8');
+  const metaJs = fs.readFileSync(path.join(distDir, 'xtoolbox.meta.js'), 'utf8');
 
   assert.equal(userJs.slice(0, metaJs.length), metaJs);
   const verMatch = metaJs.match(/^\/\/ @version\s+(\S+)$/m);
@@ -168,8 +179,8 @@ test('smoke 2: dist/x-neat.meta.js matches user.js header byte-for-byte and pack
 });
 
 test('smoke 3: bundle body is valid readable non-minified IIFE with no top-level ESM syntax', () => {
-  const userJs = fs.readFileSync(path.join(distDir, 'x-neat.user.js'), 'utf8');
-  const metaJs = fs.readFileSync(path.join(distDir, 'x-neat.meta.js'), 'utf8');
+  const userJs = fs.readFileSync(path.join(distDir, 'xtoolbox.user.js'), 'utf8');
+  const metaJs = fs.readFileSync(path.join(distDir, 'xtoolbox.meta.js'), 'utf8');
   const body = userJs.slice(metaJs.length);
 
   assert.doesNotThrow(() => new Function(body), 'bundle body must parse cleanly');
@@ -181,50 +192,63 @@ test('smoke 3: bundle body is valid readable non-minified IIFE with no top-level
   assert.ok(maxLineLen <= 4000, `unexpected minified-like long line (${maxLineLen} chars)`);
 });
 
-test('smoke 4: all static .css.js files and dynamic CSS builders have balanced braces', async () => {
+test('smoke 4: tokens.css.js and dynamic CSS builders have balanced braces and no transition: all', async () => {
   const cssFiles = walkFiles(srcDir, (p) => p.endsWith('.css.js'));
-  assert.ok(cssFiles.length >= 2, 'expected at least hub.css.js and xblock.css.js');
+  assert.ok(cssFiles.some((p) => p.replace(/\\/g, '/').endsWith('src/ui/tokens.css.js')));
 
   for (const filePath of cssFiles) {
     const mod = await import(pathToFileURL(filePath).href);
     const cssValues = Object.values(mod).filter((v) => typeof v === 'string');
     assert.ok(cssValues.length > 0, `${path.relative(rootDir, filePath)} must export CSS string`);
     cssValues.forEach((css, idx) => {
-      assertBalancedCssBraces(css, `${path.relative(rootDir, filePath)}#${idx}`);
+      assertCleanCss(css, `${path.relative(rootDir, filePath)}#${idx}`);
     });
   }
 
-  // Dynamic CSS builders across representative configurations
   for (const state of [
     { enabled: true, height: 180, fitMode: true, detailFull: true, cards: true },
     { enabled: true, height: 72, fitMode: false, detailFull: false, cards: false },
     { enabled: true, height: 360, fitMode: true, detailFull: false, cards: true }
   ]) {
-    assertBalancedCssBraces(buildShortMediaCss(state), `buildShortMediaCss(${JSON.stringify(state)})`);
+    assertCleanCss(buildShortMediaCss(state), `buildShortMediaCss(${JSON.stringify(state)})`);
   }
 
   for (const raw of [
     {},
     { timelineWidth: 600, hideRightSidebar: true, iconOnlyNav: true, hideGrok: true, hideViewCount: true, hideTopicsSuggestions: true, compactSettings: true },
     { timelineWidth: 800, hideRightSidebar: false, iconOnlyNav: false, hideGrok: false, hideViewCount: false },
-    { timelineWidth: 1000, hideRightSidebar: true, iconOnlyNav: true, hidePremium: true, hideBookmarks: true }
+    { timelineWidth: 1000, hideRightSidebar: true, iconOnlyNav: true, hidePremium: true, hideCalls: true }
   ]) {
     const settings = loadMinimalSettings(raw);
-    assertBalancedCssBraces(buildMinimalCss(settings), `buildMinimalCss(${JSON.stringify(raw)})`);
+    assertCleanCss(buildMinimalCss(settings), `buildMinimalCss(${JSON.stringify(raw)})`);
   }
 });
 
-test('smoke 5: localStorage is referenced ONLY inside src/core/shared.js (after stripping comments)', () => {
+test('smoke 5: localStorage is isolated to shared.js and src/ has zero legacy prefixes', () => {
   const jsFiles = walkFiles(srcDir, (p) => p.endsWith('.js'));
-  const offenders = [];
+  const localStorageOffenders = [];
+  const legacyPrefixOffenders = [];
+  const legacyRe = /\b(?:xtk-|xtk_|xsm-)/;
 
   for (const filePath of jsFiles) {
     const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
     const code = stripJsComments(fs.readFileSync(filePath, 'utf8'));
     if (/\blocalStorage\b/.test(code) && rel !== 'src/core/shared.js') {
-      offenders.push(rel);
+      localStorageOffenders.push(rel);
+    }
+    if (legacyRe.test(code)) {
+      legacyPrefixOffenders.push(rel);
     }
   }
 
-  assert.deepEqual(offenders, [], `unexpected localStorage usage outside src/core/shared.js: ${offenders.join(', ')}`);
+  assert.deepEqual(
+    localStorageOffenders,
+    [],
+    `unexpected localStorage usage outside src/core/shared.js: ${localStorageOffenders.join(', ')}`
+  );
+  assert.deepEqual(
+    legacyPrefixOffenders,
+    [],
+    `legacy prefix (xtk-/xtk_/xsm-) found in: ${legacyPrefixOffenders.join(', ')}`
+  );
 });

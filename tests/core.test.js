@@ -4,16 +4,28 @@ import {
   Z_INDEX,
   STORAGE_KEYS,
   GM_STORAGE_KEYS,
+  BRAND_MARK_SVG,
+  createBrandMark,
   ICONS,
+  createSvgEl,
   isTopFrame,
   patchPageMethod,
+  injectStyle,
+  ensureHideStyles,
   resolveTweetContainer,
   createStorage,
   createGmStorage,
-  detectIsZh
+  detectIsZh,
+  buildSection,
+  buildSwitch,
+  buildSwitchRow,
+  buildSegmented,
+  buildSegmentedRow,
+  buildSliderRow
 } from '../src/core/shared.js';
 import { createRouter } from '../src/core/router.js';
 import { buildUserScriptBanner } from '../src/meta.js';
+import { XTB_CSS } from '../src/ui/tokens.css.js';
 import {
   createMockStorage,
   createMockGmApi,
@@ -21,6 +33,98 @@ import {
 } from './helpers/mem-env.js';
 
 const flushMicrotasks = () => new Promise((resolve) => queueMicrotask(resolve));
+
+function createMiniDom() {
+  const byId = new Map();
+
+  function makeEl(tagName) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const styleProps = new Map();
+    let _id = '';
+    let _innerHTML = '';
+
+    const el = {
+      tagName: tagName.toUpperCase(),
+      ownerDocument: doc,
+      parentNode: null,
+      children,
+      textContent: '',
+      type: '',
+      checked: false,
+      disabled: false,
+      min: '',
+      max: '',
+      step: '',
+      value: '',
+      style: {
+        setProperty(k, v) { styleProps.set(k, v); },
+        getPropertyValue(k) { return styleProps.get(k) || ''; }
+      },
+      get id() { return _id; },
+      set id(v) {
+        if (_id) byId.delete(_id);
+        _id = String(v);
+        if (_id) byId.set(_id, el);
+      },
+      get className() { return attrs.get('class') || ''; },
+      set className(v) { attrs.set('class', String(v)); },
+      get innerHTML() { return _innerHTML; },
+      set innerHTML(v) {
+        _innerHTML = String(v);
+        if (el.tagName === 'TEMPLATE') {
+          const match = _innerHTML.match(/^<([a-zA-Z0-9-]+)([^>]*)>/);
+          if (match) {
+            const child = makeEl(match[1]);
+            const classMatch = match[2].match(/\bclass="([^"]*)"/);
+            if (classMatch) child.setAttribute('class', classMatch[1]);
+            el.content = { firstElementChild: child };
+          } else {
+            el.content = { firstElementChild: null };
+          }
+        }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      appendChild(child) {
+        if (child.parentNode) {
+          const idx = child.parentNode.children.indexOf(child);
+          if (idx >= 0) child.parentNode.children.splice(idx, 1);
+        }
+        child.parentNode = el;
+        children.push(child);
+        return child;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      dispatch(type) {
+        for (const fn of Array.from(listeners.get(type) || [])) fn({ target: el });
+      }
+    };
+    return el;
+  }
+
+  const doc = {
+    head: null,
+    body: null,
+    documentElement: null,
+    createElement: makeEl,
+    getElementById(id) { return byId.get(id) || null; }
+  };
+
+  const head = makeEl('head');
+  const body = makeEl('body');
+  const documentElement = makeEl('html');
+  documentElement.appendChild(head);
+  documentElement.appendChild(body);
+  doc.head = head;
+  doc.body = body;
+  doc.documentElement = documentElement;
+  return doc;
+}
 
 test('createStorage: normal CRUD and JSON validation', () => {
   const backing = createMockStorage({ existing: '1', bad: '{not-json' });
@@ -88,7 +192,6 @@ test('createGmStorage: unavailable GM API degrades to memory without touching lo
   assert.equal(gm.remove('cred'), false);
   assert.equal(gm.getJson('cred', null), null);
 
-  // Incomplete API (missing setValue) must also report available === false
   const partial = createGmStorage({ getValue: () => undefined });
   assert.equal(partial.available, false);
 });
@@ -98,12 +201,12 @@ test('createGmStorage: available GM API reads, writes, removes and isolates erro
   const gm = createGmStorage(api);
 
   assert.equal(gm.available, true);
-  assert.equal(gm.setJson(GM_STORAGE_KEYS.XB_WEBDAV, { base: 'https://dav.example.com' }), true);
-  assert.deepEqual(gm.getJson(GM_STORAGE_KEYS.XB_WEBDAV, null), { base: 'https://dav.example.com' });
-  assert.equal(typeof api.dump()[GM_STORAGE_KEYS.XB_WEBDAV], 'string');
+  assert.equal(gm.setJson(GM_STORAGE_KEYS.WEBDAV_CONFIG, { base: 'https://dav.example.com' }), true);
+  assert.deepEqual(gm.getJson(GM_STORAGE_KEYS.WEBDAV_CONFIG, null), { base: 'https://dav.example.com' });
+  assert.equal(typeof api.dump()[GM_STORAGE_KEYS.WEBDAV_CONFIG], 'string');
 
-  assert.equal(gm.remove(GM_STORAGE_KEYS.XB_WEBDAV), true);
-  assert.equal(gm.getJson(GM_STORAGE_KEYS.XB_WEBDAV, null), null);
+  assert.equal(gm.remove(GM_STORAGE_KEYS.WEBDAV_CONFIG), true);
+  assert.equal(gm.getJson(GM_STORAGE_KEYS.WEBDAV_CONFIG, null), null);
 
   const failingApi = createMockGmApi({}, { throwOnSet: new Error('gm write failed') });
   const failingGm = createGmStorage(failingApi);
@@ -132,12 +235,10 @@ test('createRouter: deduplicates same URL replaceState, isolates errors, handles
   r.start();
   assert.equal(r.getHref(), 'https://x.com/home');
 
-  // Same URL replaceState must be deduplicated
   env.history.replaceState({}, '', 'https://x.com/home');
   await flushMicrotasks();
   assert.equal(events.length, 0);
 
-  // pushState returns original value even if a listener throws, and other listeners still run
   const ret = env.history.pushState({}, '', '/explore');
   assert.equal(ret, 'pushed');
   assert.equal(events.length, 0, 'notifications must be async via queueMicrotask');
@@ -145,31 +246,26 @@ test('createRouter: deduplicates same URL replaceState, isolates errors, handles
   assert.equal(throwingEvents.length, 1);
   assert.deepEqual(events, [['https://x.com/explore', 'https://x.com/home']]);
 
-  // Same URL pushState deduplicated
   env.history.pushState({}, '', '/explore');
   await flushMicrotasks();
   assert.equal(events.length, 1);
 
-  // popstate triggers when href changes
   env.setHref('https://x.com/notifications');
   env.win.dispatchEvent('popstate');
   await flushMicrotasks();
   assert.deepEqual(events[1], ['https://x.com/notifications', 'https://x.com/explore']);
 
-  // hashchange triggers when href changes
   env.setHref('https://x.com/notifications#mentions');
   env.win.dispatchEvent('hashchange');
   await flushMicrotasks();
   assert.deepEqual(events[2], ['https://x.com/notifications#mentions', 'https://x.com/notifications']);
 
-  // Unsubscribe stops future callbacks
   unsubThrow();
   unsubOk();
   env.history.pushState({}, '', '/settings');
   await flushMicrotasks();
   assert.equal(events.length, 3);
 
-  // destroy restores history methods and removes listeners
   r.destroy();
   assert.equal(env.history.pushState, origPush);
   assert.equal(env.history.replaceState, origReplace);
@@ -187,17 +283,64 @@ test('detectIsZh: checks html[lang], navigator.language, and navigator.languages
   assert.equal(detectIsZh(null, null), false);
 });
 
-test('patchPageMethod, isTopFrame, resolveTweetContainer, constants & meta banner', () => {
-  // patchPageMethod & restore
+test('constants, brand mark, icons, style injection & meta banner contract', () => {
+  // Z_INDEX monotonic layering aligned with DESIGN.md
+  assert.equal(Z_INDEX.FLOAT, 2147483600);
+  assert.equal(Z_INDEX.SM_HOVER_PREVIEW, 2147483635);
+  assert.equal(Z_INDEX.VIEWER_BAR, 2147483640);
+  assert.equal(Z_INDEX.MODAL, 2147483645);
+  assert.equal(Z_INDEX.TOAST, 2147483646);
+  assert.ok(Z_INDEX.FLOAT < Z_INDEX.SM_HOVER_PREVIEW);
+  assert.ok(Z_INDEX.SM_HOVER_PREVIEW < Z_INDEX.VIEWER_BAR);
+  assert.ok(Z_INDEX.VIEWER_BAR < Z_INDEX.MODAL);
+  assert.ok(Z_INDEX.MODAL < Z_INDEX.TOAST);
+  assert.ok(Object.isFrozen(Z_INDEX));
+
+  // Storage keys all use clean xtb_* namespace
+  assert.ok(Object.isFrozen(STORAGE_KEYS));
+  assert.ok(Object.isFrozen(GM_STORAGE_KEYS));
+  for (const val of Object.values(STORAGE_KEYS)) {
+    assert.ok(val.startsWith('xtb_'), `expected xtb_ prefix: ${val}`);
+  }
+  assert.equal(GM_STORAGE_KEYS.WEBDAV_CONFIG, 'xtb_webdav_v1');
+
+  // Brand mark & icons
+  assert.ok(BRAND_MARK_SVG.includes('class="xtb-mark"'));
+  assert.ok(BRAND_MARK_SVG.includes('class="xtb-mark__dot"'));
+  assert.ok(Object.isFrozen(ICONS));
+  for (const k of [
+    'minimal', 'media', 'viewer', 'block', 'close', 'scrollTop',
+    'zoomOut', 'zoomIn', 'rotLeft', 'rotRight', 'reset', 'trash', 'quickBlock'
+  ]) {
+    assert.ok(typeof ICONS[k] === 'string' && ICONS[k].startsWith('<svg '), `missing icon ${k}`);
+  }
+
+  const doc = createMiniDom();
+  const markOff = createBrandMark(false, doc);
+  assert.equal(markOff.getAttribute('class'), 'xtb-mark');
+  const markOn = createBrandMark(true, doc);
+  assert.equal(markOn.getAttribute('class'), 'xtb-mark xtb-mark--on');
+
+  const navIcon = createSvgEl(ICONS.minimal, 'xtb-sidenav__icon', doc);
+  assert.equal(navIcon.getAttribute('class'), 'xtb-sidenav__icon');
+
+  // ensureHideStyles & injectStyle
+  const hideStyle = ensureHideStyles(doc);
+  assert.equal(hideStyle.id, 'xtb-hide-css');
+  assert.ok(hideStyle.textContent.includes('.xtb-hide-filter, .xtb-hide-ad'));
+  assert.ok(hideStyle.textContent.includes('.xtb-hide-topic'));
+  assert.equal(doc.getElementById('xtb-hide-css'), hideStyle);
+  injectStyle('xtb-test', '.a{}', doc);
+  assert.equal(doc.getElementById('xtb-test').textContent, '.a{}');
+
+  // patchPageMethod, isTopFrame, resolveTweetContainer
   const target = { fn(x) { return x + 1; } };
   const orig = target.fn;
   const restore = patchPageMethod(target, 'fn', (o) => function (x) { return o.call(this, x) * 10; });
   assert.equal(target.fn(2), 30);
   restore();
   assert.equal(target.fn, orig);
-  assert.equal(target.fn(2), 3);
 
-  // isTopFrame
   const selfWin = {};
   selfWin.top = selfWin;
   selfWin.self = selfWin;
@@ -205,45 +348,148 @@ test('patchPageMethod, isTopFrame, resolveTweetContainer, constants & meta banne
   assert.equal(isTopFrame({ top: {}, self: {} }), false);
   assert.equal(isTopFrame({ get top() { throw new Error('cross-origin'); }, self: {} }), false);
 
-  // resolveTweetContainer
   const li = { tag: 'li' };
   const liChild = { tag: 'div', parentElement: li };
-  const articleInLi = {
-    parentElement: liChild,
-    closest(sel) { return sel === 'li' ? li : null; }
-  };
-  assert.equal(resolveTweetContainer(articleInLi), liChild);
-
+  assert.equal(resolveTweetContainer({ parentElement: liChild, closest: (s) => (s === 'li' ? li : null) }), liChild);
   const cell = { tag: 'cell' };
-  const articleInCell = {
-    closest(sel) { return sel === '[data-testid="cellInnerDiv"]' ? cell : null; }
-  };
-  assert.equal(resolveTweetContainer(articleInCell), cell);
-
-  // Z_INDEX monotonic layering & frozen constants
-  assert.ok(Z_INDEX.MN_FIXED_NAV < Z_INDEX.VW_ACTIVE_MEDIA);
-  assert.ok(Z_INDEX.VW_ACTIVE_MEDIA < Z_INDEX.VW_MODAL_SIDEBAR);
-  assert.ok(Z_INDEX.VW_MODAL_SIDEBAR < Z_INDEX.VW_MODAL_CONTROLS);
-  assert.ok(Z_INDEX.VW_MODAL_CONTROLS < Z_INDEX.SM_HOVER_PREVIEW);
-  assert.ok(Z_INDEX.SM_HOVER_PREVIEW < Z_INDEX.VW_TOOLBAR);
-  assert.ok(Z_INDEX.VW_TOOLBAR < Z_INDEX.HUB_ROOT);
-  assert.ok(Object.isFrozen(STORAGE_KEYS));
-  assert.ok(Object.isFrozen(ICONS));
+  assert.equal(resolveTweetContainer({ closest: (s) => (s === '[data-testid="cellInnerDiv"]' ? cell : null) }), cell);
 
   // UserScript banner contract
-  const banner = buildUserScriptBanner('4.6.0-beta.2');
+  const banner = buildUserScriptBanner('1.0.0');
   assert.ok(banner.startsWith('// ==UserScript==\n'));
   assert.ok(banner.endsWith('// ==/UserScript=='));
-  assert.ok(banner.includes('@match        https://x.com/*'));
-  assert.ok(banner.includes('@match        https://twitter.com/*'));
-  assert.ok(banner.includes('@run-at       document-start'));
-  assert.ok(banner.includes('@noframes'));
-  assert.ok(banner.includes('@grant        GM_xmlhttpRequest'));
-  assert.ok(banner.includes('@grant        GM_getValue'));
-  assert.ok(banner.includes('@grant        GM_setValue'));
-  assert.ok(banner.includes('@grant        GM_deleteValue'));
-  assert.ok(banner.includes('@grant        unsafeWindow'));
-  assert.ok(!banner.includes('560078'));
+  assert.ok(/@name\s+Xtoolbox\b/.test(banner));
+  assert.ok(/@name:zh-CN\s+Xtoolbox · X 阅读与效率工具箱/.test(banner));
+  assert.ok(/@namespace\s+https:\/\/github\.com\/kk-cao\/Xtoolbox/.test(banner));
+  assert.ok(/@version\s+1\.0\.0/.test(banner));
+  assert.ok(/@author\s+kk-cao\b/.test(banner));
+  assert.ok(/@license\s+MIT\b/.test(banner));
+  assert.ok(/@match\s+https:\/\/x\.com\/\*/.test(banner));
+  assert.ok(/@match\s+https:\/\/twitter\.com\/\*/.test(banner));
+  assert.ok(/@run-at\s+document-start/.test(banner));
+  assert.ok(/@noframes/.test(banner));
+  assert.ok(/@connect\s+\*/.test(banner));
+  assert.ok(/@grant\s+GM_xmlhttpRequest/.test(banner));
+  assert.ok(/@grant\s+GM_getValue/.test(banner));
+  assert.ok(/@grant\s+GM_setValue/.test(banner));
+  assert.ok(/@grant\s+GM_deleteValue/.test(banner));
+  assert.ok(/@grant\s+unsafeWindow/.test(banner));
   assert.ok(!banner.includes('@downloadURL'));
   assert.ok(!banner.includes('@updateURL'));
+  assert.ok(!/piliplan|greasyfork|轻净|x-neat/i.test(banner));
+});
+
+test('DESIGN.md 4.4 form builders produce exact DOM structure, aria attributes & state updates', () => {
+  const doc = createMiniDom();
+  const root = doc.body;
+
+  // buildSection
+  const sec = buildSection(root, '常规设置');
+  assert.equal(sec.className, 'xtb-section');
+  assert.equal(sec.children[0].className, 'xtb-section__title');
+  assert.equal(sec.children[0].textContent, '常规设置');
+
+  // buildSwitch & buildSwitchRow
+  const swEvents = [];
+  const swRow = buildSwitchRow(sec, {
+    label: '隐藏侧栏',
+    hint: '仅保留主时间线',
+    checked: true,
+    onChange: (v) => swEvents.push(v)
+  });
+  assert.equal(swRow.el.className, 'xtb-row');
+  assert.equal(swRow.input.getAttribute('role'), 'switch');
+  assert.equal(swRow.input.getAttribute('aria-label'), '隐藏侧栏');
+  assert.equal(swRow.input.checked, true);
+  swRow.input.checked = false;
+  swRow.input.dispatch('change');
+  assert.deepEqual(swEvents, [false]);
+  swRow.setChecked(true);
+  assert.equal(swRow.input.checked, true);
+
+  const smSw = buildSwitch({ checked: false, ariaLabel: '小开关', small: true, doc });
+  assert.equal(smSw.el.className, 'xtb-switch xtb-switch--sm');
+
+  // buildSegmented & buildSegmentedRow
+  const segEvents = [];
+  const segRow = buildSegmentedRow(sec, {
+    label: '对齐方式',
+    value: 'center',
+    options: [
+      { label: '居中', value: 'center' },
+      { label: '居左', value: 'left' }
+    ],
+    onChange: (v) => segEvents.push(v)
+  });
+  assert.equal(segRow.el.className, 'xtb-row');
+  const segEl = segRow.el.children[1];
+  assert.equal(segEl.className, 'xtb-seg');
+  assert.equal(segEl.getAttribute('role'), 'radiogroup');
+  assert.equal(segEl.children[0].getAttribute('aria-checked'), 'true');
+  assert.equal(segEl.children[1].getAttribute('aria-checked'), 'false');
+  segEl.children[1].dispatch('click');
+  assert.deepEqual(segEvents, ['left']);
+  assert.equal(segEl.children[0].getAttribute('aria-checked'), 'false');
+  assert.equal(segEl.children[1].getAttribute('aria-checked'), 'true');
+  segRow.setValue('center');
+  assert.equal(segEl.children[0].getAttribute('aria-checked'), 'true');
+
+  const blockSeg = buildSegmented(sec, {
+    ariaLabel: '筛选',
+    value: 'all',
+    block: true,
+    options: [{ label: '全部', value: 'all' }]
+  });
+  assert.equal(blockSeg.el.className, 'xtb-seg xtb-seg--block');
+
+  // buildSliderRow
+  const sliderInputs = [];
+  const sliderChanges = [];
+  const sl = buildSliderRow(sec, {
+    label: '栏宽',
+    min: 600,
+    max: 1000,
+    step: 20,
+    value: 700,
+    formatValue: (v) => `${v}px`,
+    onInput: (v) => sliderInputs.push(v),
+    onChange: (v) => sliderChanges.push(v)
+  });
+  assert.equal(sl.el.className, 'xtb-slider');
+  const head = sl.el.children[0];
+  assert.equal(head.className, 'xtb-slider__head');
+  assert.equal(head.children[1].className, 'xtb-slider__value');
+  assert.equal(head.children[1].textContent, '700px');
+  assert.equal(sl.input.className, 'xtb-range');
+  assert.equal(sl.input.style.getPropertyValue('--xtb-fill'), '25%');
+
+  sl.input.value = '800';
+  sl.input.dispatch('input');
+  assert.equal(head.children[1].textContent, '800px');
+  assert.equal(sl.input.style.getPropertyValue('--xtb-fill'), '50%');
+  assert.deepEqual(sliderInputs, [800]);
+
+  sl.input.value = '900';
+  sl.input.dispatch('change');
+  assert.equal(sl.input.style.getPropertyValue('--xtb-fill'), '75%');
+  assert.deepEqual(sliderChanges, [900]);
+
+  sl.setValue(1000);
+  assert.equal(sl.input.style.getPropertyValue('--xtb-fill'), '100%');
+  assert.equal(head.children[1].textContent, '1000px');
+});
+
+test('tokens.css.js: balanced braces, no transition:all, includes xtb-qb-btn', () => {
+  let depth = 0;
+  for (const ch of XTB_CSS) {
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      assert.ok(depth >= 0, 'unmatched closing brace in XTB_CSS');
+    }
+  }
+  assert.equal(depth, 0, 'unclosed brace in XTB_CSS');
+  assert.ok(!/transition\s*:\s*all\b/i.test(XTB_CSS), 'transition: all is forbidden');
+  assert.ok(XTB_CSS.includes('.xtb-qb-btn'));
+  assert.ok(XTB_CSS.includes('--xtb-z-modal:2147483645'));
 });

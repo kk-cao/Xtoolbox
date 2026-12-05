@@ -1,13 +1,12 @@
 /* global GM_xmlhttpRequest */
 import {
-  STORAGE_KEYS,
-  storage as defaultStorage,
+  GM_STORAGE_KEYS,
   gmStorage as defaultGmStorage,
   L
 } from '../../core/shared.js';
 import { sanitizeRules, ruleDedupKey } from './rules.js';
 
-export const WEBDAV_FIXED_SUBPATH = 'Xblock-X平台本地屏蔽脚本/rules.json';
+export const WEBDAV_FIXED_SUBPATH = 'Xtoolbox/rules.json';
 export const CLOUD_CHECK_INTERVAL = 5 * 60 * 1000;
 export const DEFAULT_WEBDAV_TIMEOUT = 15000;
 
@@ -104,97 +103,35 @@ export function buildFullWebdavUrl(base, opts = {}) {
 }
 
 export function normalizeWebdavConfig(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  let base = src.base;
-  let migratedFromUrl = false;
-
-  if (base === undefined && typeof src.url === 'string') {
-    base = src.url;
-    const encodedSub = encodeWebdavSubpath(WEBDAV_FIXED_SUBPATH);
-    if (base.endsWith(WEBDAV_FIXED_SUBPATH)) {
-      base = base.slice(0, -WEBDAV_FIXED_SUBPATH.length);
-    } else if (base.endsWith(encodedSub)) {
-      base = base.slice(0, -encodedSub.length);
-    }
-    migratedFromUrl = true;
-  }
-
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return {
-    config: {
-      base: String(base || '').trim(),
-      username: String(src.username || ''),
-      password: String(src.password || ''),
-      autoBackup: Boolean(src.autoBackup),
-      allowInsecureLan: Boolean(src.allowInsecureLan),
-      lastSyncedHash: typeof src.lastSyncedHash === 'string' ? src.lastSyncedHash : ''
-    },
-    migratedFromUrl
+    base: String(src.base || '').trim(),
+    username: String(src.username || ''),
+    password: String(src.password || ''),
+    autoBackup: Boolean(src.autoBackup),
+    allowInsecureLan: Boolean(src.allowInsecureLan),
+    lastSyncedHash: typeof src.lastSyncedHash === 'string' ? src.lastSyncedHash : ''
   };
 }
 
-/**
- * 读取 WebDAV 配置并执行安全的 GM 凭据迁移与旧键擦除：
- * - gmStorage 可用且已有有效配置时：若检测到旧键残留（含 twitter.com），立即擦除旧键
- * - gmStorage 可用且无配置但存在旧键：仅当 setJson === true 后才擦除旧键
- * - gmStorage 不可用：仅内存态读取，绝不删旧键、绝不回写 localStorage
- */
 function isPlainObject(val) {
   return Boolean(val && typeof val === 'object' && !Array.isArray(val));
 }
 
-export function loadWebdavConfig({ storage = defaultStorage, gmStorage = defaultGmStorage } = {}) {
-  const empty = normalizeWebdavConfig(null).config;
-  const hasLegacy = storage.has(STORAGE_KEYS.XB_WEBDAV_LEGACY);
-
-  if (gmStorage.available) {
-    const existingGm = gmStorage.getJson(STORAGE_KEYS.XB_WEBDAV_GM, null);
-    if (isPlainObject(existingGm)) {
-      const { config, migratedFromUrl } = normalizeWebdavConfig(existingGm);
-      if (migratedFromUrl) {
-        gmStorage.setJson(STORAGE_KEYS.XB_WEBDAV_GM, config);
-      }
-      if (hasLegacy) {
-        storage.remove(STORAGE_KEYS.XB_WEBDAV_LEGACY);
-      }
-      return config;
-    }
-
-    if (hasLegacy) {
-      const legacyRaw = storage.getJson(STORAGE_KEYS.XB_WEBDAV_LEGACY, null);
-      if (isPlainObject(legacyRaw)) {
-        const { config } = normalizeWebdavConfig(legacyRaw);
-        const persisted = gmStorage.setJson(STORAGE_KEYS.XB_WEBDAV_GM, config);
-        if (persisted === true) {
-          storage.remove(STORAGE_KEYS.XB_WEBDAV_LEGACY);
-        }
-        return config;
-      }
-      // 损坏或非普通对象的旧键直接擦除，避免明文残渣滞留 localStorage
-      storage.remove(STORAGE_KEYS.XB_WEBDAV_LEGACY);
-    }
-    return empty;
-  }
-
-  // 无 GM API：优先读内存态，其次只读回退旧键，绝不写回或删除 storage 旧键
-  const memCfg = gmStorage.getJson(STORAGE_KEYS.XB_WEBDAV_GM, null);
-  if (isPlainObject(memCfg)) {
-    return normalizeWebdavConfig(memCfg).config;
-  }
-  if (hasLegacy) {
-    const legacyRaw = storage.getJson(STORAGE_KEYS.XB_WEBDAV_LEGACY, null);
-    if (isPlainObject(legacyRaw)) {
-      return normalizeWebdavConfig(legacyRaw).config;
-    }
-  }
-  return empty;
+/**
+ * 仅从 GM 隔离存储读取 WebDAV 配置，绝不回退或写入 localStorage。
+ */
+export function loadWebdavConfig({ gmStorage = defaultGmStorage } = {}) {
+  const stored = gmStorage.getJson(GM_STORAGE_KEYS.WEBDAV_CONFIG, null);
+  return isPlainObject(stored) ? normalizeWebdavConfig(stored) : normalizeWebdavConfig(null);
 }
 
-export function saveWebdavConfig(cfg, { storage = defaultStorage, gmStorage = defaultGmStorage } = {}) {
-  const { config } = normalizeWebdavConfig(cfg);
-  const saved = gmStorage.setJson(STORAGE_KEYS.XB_WEBDAV_GM, config);
-  if (gmStorage.available && saved === true && storage.has(STORAGE_KEYS.XB_WEBDAV_LEGACY)) {
-    storage.remove(STORAGE_KEYS.XB_WEBDAV_LEGACY);
-  }
+/**
+ * 仅保存 WebDAV 配置到 GM 隔离存储；当 gmStorage 不可用时仅暂存内存并标记 ephemeral: true。
+ */
+export function saveWebdavConfig(cfg, { gmStorage = defaultGmStorage } = {}) {
+  const config = normalizeWebdavConfig(cfg);
+  const saved = gmStorage.setJson(GM_STORAGE_KEYS.WEBDAV_CONFIG, config);
   return {
     config,
     saved,
@@ -303,7 +240,7 @@ export function webdavRequest(
 }
 
 /**
- * 仅对固定子路径中的目录段发 MKCOL，遇到 401/403 直接报错不吞。
+ * 仅对固定子路径中的目录段发 MKCOL，遇到 401/403 或不安全重定向直接报错不吞。
  */
 export function ensureRemoteDirectories(fileUrl, user, pass, opts = {}, deps = {}) {
   const subpathParts = WEBDAV_FIXED_SUBPATH.split('/').filter(Boolean);
@@ -339,6 +276,60 @@ export function ensureRemoteDirectories(fileUrl, user, pass, opts = {}, deps = {
     );
   }
   return chain;
+}
+
+/**
+ * 测试 WebDAV 连接与凭据有效性（优先 PROPFIND Depth:0，不支持时回退 GET）。
+ */
+export async function testWebdavConnection({ cfg }, deps = {}) {
+  const allowInsecureLan = Boolean(cfg?.allowInsecureLan);
+  const baseStr = String(cfg?.base || '').trim();
+  if (!baseStr) {
+    const err = new Error(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'));
+    err.code = 'MISSING_BASE';
+    throw err;
+  }
+  const parsed = validateWebdavUrl(baseStr, { allowInsecureLan });
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  const probeUrl = `${parsed.origin}${basePath}/`;
+
+  try {
+    const res = await webdavRequest(
+      {
+        method: 'PROPFIND',
+        url: probeUrl,
+        user: cfg.username,
+        pass: cfg.password,
+        headers: { Depth: '0' },
+        allowInsecureLan
+      },
+      deps
+    );
+    return { ok: true, status: res.status };
+  } catch (err) {
+    if (err && err.status === 405) {
+      const fullUrl = buildFullWebdavUrl(baseStr, { allowInsecureLan });
+      try {
+        const getRes = await webdavRequest(
+          {
+            method: 'GET',
+            url: fullUrl,
+            user: cfg.username,
+            pass: cfg.password,
+            allowInsecureLan
+          },
+          deps
+        );
+        return { ok: true, status: getRes.status };
+      } catch (getErr) {
+        if (getErr && getErr.status === 404) {
+          return { ok: true, status: 404 };
+        }
+        throw getErr;
+      }
+    }
+    throw err;
+  }
 }
 
 /**

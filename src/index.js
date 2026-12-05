@@ -1,4 +1,4 @@
-/* global __X_NEAT_VERSION__ */
+/* global __XTOOLBOX_VERSION__ */
 
 import {
   pageWindow,
@@ -8,32 +8,27 @@ import {
   ensureHideStyles
 } from './core/shared.js';
 import { router } from './core/router.js';
-import { createHub } from './hub/hub.js';
-import { createXBlockModule } from './modules/xblock/index.js';
-import { createViewerModule } from './modules/viewer/index.js';
-import { createShortMediaModule } from './modules/short-media/index.js';
+import { createShell } from './ui/shell.js';
 import { createMinimalModule } from './modules/minimal/index.js';
+import { createShortMediaModule } from './modules/short-media/index.js';
+import { createViewerModule } from './modules/viewer/index.js';
+import { createXBlockModule } from './modules/xblock/index.js';
 
-const VERSION = typeof __X_NEAT_VERSION__ !== 'undefined' ? __X_NEAT_VERSION__ : '4.6.0-beta.2';
+const VERSION = typeof __XTOOLBOX_VERSION__ !== 'undefined' ? __XTOOLBOX_VERSION__ : '1.0.0';
 const TICK_INTERVAL_MS = 2000;
 
 function bootstrap() {
   if (!isTopFrame()) return;
-  if (pageWindow.__xToolkit) return;
-
-  pageWindow.__xToolkit = VERSION;
-  if (pageWindow.__xShortMedia) {
-    console.warn('[X Neat] Legacy standalone script detected; please disable old standalone scripts in Tampermonkey.');
-  }
-  pageWindow.__xShortMedia = 1;
+  if (pageWindow.__xtoolbox) return;
+  pageWindow.__xtoolbox = VERSION;
 
   const mods = [
-    createXBlockModule(),
-    createViewerModule(),
+    createMinimalModule(),
     createShortMediaModule(),
-    createMinimalModule()
+    createViewerModule(),
+    createXBlockModule()
   ];
-  const hub = createHub(mods);
+  const shell = createShell(mods);
 
   ensureHideStyles();
   router.start();
@@ -42,37 +37,39 @@ function bootstrap() {
     try {
       mod.initEarly?.();
     } catch (err) {
-      console.error('[X Neat] initEarly failed:', mod.id, err);
+      console.error('[Xtoolbox]', mod.id, err);
     }
   }
 
   whenBody(() => {
     promoteStylesToHead();
     ensureHideStyles();
-    hub.mount();
+    shell.mount();
 
     for (const mod of mods) {
       try {
-        mod.init?.(hub.host);
+        mod.init?.(shell.host);
       } catch (err) {
-        console.error('[X Neat] init failed:', mod.id, err);
+        console.error('[Xtoolbox]', mod.id, err);
       }
     }
+
+    shell.syncNavActive();
 
     let tickTimer = null;
 
     const runTicks = () => {
       if (document.hidden) return;
       try {
-        hub.tick?.();
+        shell.tick?.();
       } catch (err) {
-        console.error('[X Neat] hub.tick failed:', err);
+        console.error('[Xtoolbox] shell.tick', err);
       }
       for (const mod of mods) {
         try {
           mod.tick?.();
         } catch (err) {
-          console.error('[X Neat] tick failed:', mod.id, err);
+          console.error('[Xtoolbox]', mod.id, err);
         }
       }
     };
