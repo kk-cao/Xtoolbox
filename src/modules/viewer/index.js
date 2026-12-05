@@ -2,7 +2,7 @@ import { L, STORAGE_KEYS, buildSection, createScope, createSvgEl, el, storage as
 import { router as defRouter } from '../../core/router.js';
 
 const PHOTO_ROUTE_RE = /^\/[^/]+\/(?:status\/\d+\/photo(?:\/\d+)?|photo|header_photo)\/?$/;
-const SNAP_EPS = .005, XF_KEYS = 'transform z-index transition';
+const SNAP_EPS = .005, XF_KEYS = 'transform z-index transition will-change';
 const MO_SUB = { childList: true, subtree: true }, MO_CH = { childList: true };
 const tid = (...a) => a.map((k) => `[data-testid="${k}"]`).join(',');
 const MEDIA_SEL = 'img,div[style*="background-image"]', COMPOSE_SEL = tid('tweetTextarea_0'), CLOSE_SEL = tid('app-bar-back', 'app-bar-close');
@@ -140,7 +140,7 @@ function buildPane(pane) {
 export function createViewerModule({ storage: store = defStore, router: routeBus = defRouter } = {}) {
   const [mSc, sSc, wSc, dSc] = [0, 0, 0, 0].map(createScope);
   let enabled = store.get(STORAGE_KEYS.VIEWER_ENABLED) !== '0';
-  let inited, dead, active, menuOpen, paused, waiting, noClick, modEl, curEl, dragEl, bar, zoomEl;
+  let inited, dead, active, menuOpen, paused, waiting, noClick, modEl, curEl, dragEl, xfEl, dragRaf, bar, zoomEl;
   let st = initState(), lastHref = loc()?.href || '', timers = {}, baseXf = new WeakMap();
   const saved = new Map(), hidSibs = new Set();
 
@@ -153,7 +153,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
   const curModal = () => { if (modEl?.isConnected) return modEl; const [m, b] = getDialog(curEl); return b ? null : m; };
   const layers = () => document.getElementById('layers');
   const stopWait = () => { waiting = 0; wSc.dispose(); };
-  const clrSes = () => { noClick = 0; timers = {}; sSc.dispose(); };
+  const clrSes = () => { noClick = 0; dragRaf = null; timers = {}; sSc.dispose(); };
   const leave = () => { stopWait(); active && detach(); };
   const showSibs = () => { hidSibs.forEach((s) => restore(s, 'opacity visibility pointer-events')); hidSibs.clear(); };
   const putPos = (n, d) => { put(n, d, 1); css(n).position === 'static' && put(n, 'position:relative', 1); };
@@ -237,43 +237,51 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     set('bottom', r?.width > 0 && r.height > 0 && rb > vh - 84 ? `${Math.max(24, Math.round(vh - r.top + 12))}px` : '');
   }
 
-  function applyXf() {
+  function writeXf(t, smooth) {
+    const base = baseXf.get(t) || '', d = `translate3d(${st.x}px,${st.y}px,0) rotate(${st.rotate}deg) scale(${st.scale})`;
+    put(t, `transform:${base ? base + ' ' : ''}${d};transition:${smooth ? 'transform .14s cubic-bezier(.22,1,.36,1)' : 'none'}`);
+  }
+  function applyXf(smooth = 0) {
     syncZoom();
     const m = curModal(), t = m && pickEl(m);
     if (!t) return;
     if (!baseXf.has(t)) { const v = gp(t.style, 'transform').trim(); baseXf.set(t, v !== 'none' ? v : ''); }
-    if (!isXf(st) && !st.drag) { showSibs(); return restore(t, XF_KEYS); }
-    for (let i = 0, n = t; i < 9 && n && n !== m && n !== document.body; i++, n = n.parentElement) {
-      const s = n.style && css(n);
-      if (!s) continue;
-      if ([s.overflow, s.overflowX, s.overflowY].some((v) => v !== 'visible')) put(n, 'overflow:visible', 1);
-      if ([s.maskImage, s.webkitMaskImage, s.webkitMask].some((v) => v && v !== 'none')) put(n, 'mask:none;-webkit-mask:none');
+    if (!isXf(st) && !st.drag) { xfEl = null; showSibs(); return restore(t, XF_KEYS); }
+    if (xfEl !== t) {
+      for (let i = 0, n = t; i < 9 && n && n !== m && n !== document.body; i++, n = n.parentElement) {
+        const s = n.style && css(n);
+        if (!s) continue;
+        if ([s.overflow, s.overflowX, s.overflowY].some((v) => v !== 'visible')) put(n, 'overflow:visible', 1);
+        if ([s.maskImage, s.webkitMaskImage, s.webkitMask].some((v) => v && v !== 'none')) put(n, 'mask:none;-webkit-mask:none');
+      }
+      put(t, 'will-change:transform;z-index:10000');
+      if (t.tagName === 'DIV' && t.style.backgroundImage) put(t, 'background-size:contain');
+      hideSibs(t, m);
+      xfEl = t;
     }
-    const base = baseXf.get(t), d = `translate(${st.x}px,${st.y}px) rotate(${st.rotate}deg) scale(${st.scale})`;
-    put(t, `transform:${base ? base + ' ' : ''}${d};transition:${st.drag ? 'none' : 'transform .1s linear'};z-index:10000`);
-    isXf(st) ? hideSibs(t, m) : showSibs();
-    if (t.tagName === 'DIV' && t.style.backgroundImage) put(t, 'background-size:contain');
+    writeXf(t, smooth && !st.drag);
   }
   function cleanup() {
-    dSc.dispose(); dragEl = null;
+    dSc.dispose(); dragEl = xfEl = null;
     saved.forEach((_, n) => restore(n));
     hidSibs.clear(); baseXf = new WeakMap(); st = initState(); syncZoom();
   }
   function reset() {
-    st = initState(); syncZoom(); showSibs();
+    st = initState(); xfEl = null; syncZoom(); showSibs();
     if (curEl) { restore(curEl, XF_KEYS); put(curEl, 'cursor:grab'); }
   }
 
-  const step = (fn) => { if (!isXf(st) && !st.drag) { const m = curModal(); m && pickEl(m); } fn(); applyXf(); };
+  const step = (fn) => { if (!isXf(st) && !st.drag) { const m = curModal(); m && pickEl(m); } fn(); applyXf(1); };
   const zoomBy = (d) => step(() => { const n = clamp(Math.round((st.scale + d) * 1e4) / 1e4, .1, 8); st.scale = Math.abs(n - 1) <= SNAP_EPS ? 1 : n; });
   const rotBy = (d) => step(() => { st.rotate += d; });
   function endDrag(e, suppress) {
     if (!st.drag || badPtr(e)) return;
     const { moved, pid } = st;
+    dragRaf?.(); dragRaf = null;
     st.drag = 0; st.pid = null;
     if (dragEl) { if (pid != null) try { dragEl.releasePointerCapture?.(pid); } catch {} put(dragEl, 'cursor:grab'); }
     if (suppress && moved) { noClick = 1; defer('sup', 0, () => { noClick = 0; }); }
-    applyXf();
+    applyXf(0);
   }
 
   function ensureBar() {
@@ -327,14 +335,21 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     for (const [ev, fn, opts] of [
       ['wheel', (e) => {
         const cur = canAct() && onPhoto() && !bar?.contains(e.target) && curModal();
-        if (!cur || sidebar(cur, curEl)?.contains(e.target) || scrollable(e.target, cur) || !pickEl(cur)) return;
+        if (!cur) return;
+        const onCur = curEl?.isConnected && curEl.contains(e.target);
+        if (!onCur && (sidebar(cur, curEl)?.contains(e.target) || scrollable(e.target, cur))) return;
+        if (!onCur && !pickEl(cur)) return;
         e.preventDefault(); e.stopImmediatePropagation();
-        st.scale = computeNextScale(st.scale, e.deltaY, e.deltaMode); applyXf();
+        st.scale = computeNextScale(st.scale, e.deltaY, e.deltaMode); applyXf(0);
       }, { passive: false }],
       ['pointermove', (e) => {
         if (!st.drag || badPtr(e)) return;
         if (!st.moved && computeDragMoved(st.ox, st.oy, e.clientX, e.clientY)) st.moved = 1;
-        st.x = e.clientX - st.sx; st.y = e.clientY - st.sy; applyXf();
+        st.x = e.clientX - st.sx; st.y = e.clientY - st.sy;
+        if (!dragRaf) {
+          const flush = () => { dragRaf = null; if (!st.drag) return; xfEl === curEl ? writeXf(curEl, 0) : applyXf(0); };
+          dragRaf = typeof requestAnimationFrame === 'function' ? sSc.raf(flush) : (flush(), null);
+        }
       }],
       ['pointerup', (e) => endDrag(e, 1)], ['pointercancel', endDrag], ['blur', () => endDrag()],
       ['click', (e) => { if (noClick) { noClick = 0; defer('sup'); stopEv(e); } }, true],

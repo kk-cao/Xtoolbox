@@ -806,3 +806,71 @@ test('createViewerModule: handles split-view sidebar tweetTextarea_0, avoids bot
     else globalThis.location = prevLoc;
   }
 });
+
+test('viewer drag/wheel hot path: zero repeated layout reads and GPU translate3d', () => {
+  const dom = createMiniDom('https://x.com/u/status/9/photo/1');
+  const hist = createMockHistoryEnv('https://x.com/u/status/9/photo/1');
+  const routeBus = createRouter(hist.pageWindow, hist.win);
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+
+  let styleReads = 0;
+  let rectReads = 0;
+  const origGetStyle = dom.win.getComputedStyle;
+  dom.win.getComputedStyle = (el) => { styleReads += 1; return origGetStyle(el); };
+
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  globalThis.location = dom.locationObj;
+
+  const modal = dom.makeEl('div', {
+    attrs: { role: 'dialog', 'aria-modal': 'true' },
+    rect: { left: 0, top: 0, width: 1400, height: 900 }
+  });
+  const origRect = modal.getBoundingClientRect;
+  modal.getBoundingClientRect = () => { rectReads += 1; return origRect.call(modal); };
+
+  const slide = dom.makeEl('div', { rect: { left: 300, top: 100, width: 800, height: 700 } });
+  const img = dom.makeEl('img', {
+    attrs: { src: 'https://pbs.twimg.com/media/perf.jpg' },
+    rect: { left: 300, top: 100, width: 800, height: 700 }
+  });
+  slide.appendChild(img);
+  modal.appendChild(slide);
+  dom.layers.appendChild(modal);
+
+  const mod = createViewerModule({ storage: createStorage(createMockStorage({})), router: routeBus });
+  try {
+    mod.init();
+    // First wheel enters transformed state & runs one-time prepare
+    dom.win.dispatch('wheel', { deltaY: -120, deltaMode: 0, target: img });
+    assert.match(slide.style.getPropertyValue('transform'), /translate3d\(0px,0px,0\)/);
+    assert.equal(slide.style.getPropertyValue('will-change'), 'transform');
+    assert.equal(slide.style.getPropertyValue('transition'), 'none');
+
+    // Subsequent 10 wheel ticks + 20 pointermoves must trigger ZERO extra style/rect reads
+    const baseStyles = styleReads;
+    const baseRects = rectReads;
+    for (let i = 0; i < 10; i += 1) {
+      dom.win.dispatch('wheel', { deltaY: -40, deltaMode: 0, target: img });
+    }
+    slide.dispatch('pointerdown', { button: 0, clientX: 500, clientY: 400, pointerId: 1 });
+    for (let i = 1; i <= 20; i += 1) {
+      dom.win.dispatch('pointermove', { clientX: 500 + i * 5, clientY: 400 + i * 3, pointerId: 1 });
+    }
+    assert.equal(styleReads, baseStyles, 'hot drag/wheel path must not call getComputedStyle');
+    assert.equal(rectReads, baseRects, 'hot drag/wheel path must not call getBoundingClientRect');
+    assert.match(slide.style.getPropertyValue('transform'), /translate3d\(100px,60px,0\)/);
+    dom.win.dispatch('pointerup', { pointerId: 1 });
+  } finally {
+    mod.destroy();
+    routeBus.destroy();
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevLoc === undefined) delete globalThis.location;
+    else globalThis.location = prevLoc;
+  }
+});
