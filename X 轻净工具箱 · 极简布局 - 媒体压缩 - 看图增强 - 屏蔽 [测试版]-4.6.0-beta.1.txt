@@ -1,0 +1,3667 @@
+// ==UserScript==
+// @name         X 轻净工具箱 · 极简布局 / 媒体压缩 / 看图增强 / 屏蔽 [测试版]
+// @name:en      X Neat · Minimal UI, Compact Media, Image Viewer & Filter [Beta]
+// @namespace    https://greasyfork.org/en/users/1551895-piliplan
+// @version      4.6.0-beta.1
+// @description  低调的 X (Twitter) 清理与增强工具箱：整合极简界面、压缩时间线媒体（含文章封面与多视频轮播）、大图看图增强（滚轮缩放/拖拽/旋转）与本地关键词屏蔽。界面随浏览器语言自动切换中/英文。仅在你主动配置 WebDAV 云备份时才会发起网络请求，无任何数据收集。
+// @description:en  A lightweight, low-key cleanup & enhancement toolkit for X (Twitter): Minimal UI, Compact Media (including X Articles & carousels), Image Viewer (zoom/drag/rotate), and local Keyword Filter in one floating hub. Network requests are only made if you configure WebDAV sync.
+// @author       PILIPLAN
+// @match        https://x.com/*
+// @match        https://twitter.com/*
+// @run-at       document-start
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      *
+// @license      MIT
+// @downloadURL https://update.greasyfork.org/scripts/560078/X%20%E8%BD%BB%E5%87%80%E5%B7%A5%E5%85%B7%E7%AE%B1%20%C2%B7%20%E6%9E%81%E7%AE%80%E5%B8%83%E5%B1%80%20%20%E5%AA%92%E4%BD%93%E5%8E%8B%E7%BC%A9%20%20%E7%9C%8B%E5%9B%BE%E5%A2%9E%E5%BC%BA%20%20%E5%B1%8F%E8%94%BD%20%5B%E6%B5%8B%E8%AF%95%E7%89%88%5D.user.js
+// @updateURL https://update.greasyfork.org/scripts/560078/X%20%E8%BD%BB%E5%87%80%E5%B7%A5%E5%85%B7%E7%AE%B1%20%C2%B7%20%E6%9E%81%E7%AE%80%E5%B8%83%E5%B1%80%20%20%E5%AA%92%E4%BD%93%E5%8E%8B%E7%BC%A9%20%20%E7%9C%8B%E5%9B%BE%E5%A2%9E%E5%BC%BA%20%20%E5%B1%8F%E8%94%BD%20%5B%E6%B5%8B%E8%AF%95%E7%89%88%5D.meta.js
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const PW = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+  if (PW.__xToolkit) return;
+  PW.__xToolkit = '4.6.0-beta.1';
+  if (PW.__xShortMedia) console.warn('[X Neat] Legacy standalone script detected; please disable old standalone scripts in Tampermonkey.');
+  PW.__xShortMedia = 1;
+
+  const IS_ZH = /^zh\b/i.test(navigator.language || '');
+  const L = (zh, en) => (IS_ZH ? zh : en);
+  const IS_EXISTING_USER = !!(
+    localStorage.getItem('x_toolkit_hub_v1') ||
+    localStorage.getItem('x_minimal_settings_v1') ||
+    localStorage.getItem('x-short-media-v2') ||
+    localStorage.getItem('x_kw_local_filter_v4')
+  );
+
+  /* =====================================================================
+   *  0. 公共：图标与全局事件广播
+   * ===================================================================== */
+  const ICONS = {
+    x: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
+    block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-5.5 0-9.5-4.5-10.5-8 .68-2.37 2.1-4.44 4.05-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c5.5 0 9.5 4.5 10.5 8a12.4 12.4 0 0 1-1.67 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>',
+    viewer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L21 21"/><path d="M10.5 8v5M8 10.5h5"/></svg>',
+    minimal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M9.5 3.5v17"/></svg>',
+    short: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5l5 4 5-4" stroke-width="2.3"/><line x1="4" y1="12" x2="20" y2="12" stroke-width="2"/><path d="M7 18.5l5-4 5 4" stroke-width="2.3"/></svg>',
+    top: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>'
+  };
+
+  function dispatchRouteEvent() {
+    window.dispatchEvent(new CustomEvent('xtk:route-change'));
+  }
+  const origPushState = PW.history.pushState;
+  const origReplaceState = PW.history.replaceState;
+  PW.history.pushState = function () {
+    const res = origPushState.apply(this, arguments);
+    dispatchRouteEvent();
+    return res;
+  };
+  PW.history.replaceState = function () {
+    const res = origReplaceState.apply(this, arguments);
+    dispatchRouteEvent();
+    return res;
+  };
+  window.addEventListener('popstate', dispatchRouteEvent);
+
+  /* =====================================================================
+   *  1. 外壳（Hub）公共函数
+   * ===================================================================== */
+  let rootEl = null;
+  let hubEl = null;
+
+  function placeFloating(el) {
+    if (!hubEl) return;
+    const r = hubEl.getBoundingClientRect();
+    const w = el.offsetWidth || 230;
+    const hgt = el.offsetHeight || 40;
+    const m = 8;
+    let top = r.top - hgt - m;
+    if (top < m) top = r.bottom + m;
+    if (top + hgt > window.innerHeight - m) top = window.innerHeight - hgt - m;
+    if (top < m) top = m;
+    const hubOnRight = (r.left + r.width / 2) > window.innerWidth / 2;
+    let left = hubOnRight ? r.right - w : r.left;
+    left = Math.max(m, Math.min(window.innerWidth - w - m, left));
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+  }
+
+  function showToast(message, isError, duration) {
+    if (!rootEl) return;
+    let toast = rootEl.querySelector('.xtk-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.className = 'xtk-toast';
+      rootEl.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.style.color = isError ? 'var(--xtk-danger)' : 'var(--xtk-text)';
+    placeFloating(toast);
+    toast.style.opacity = '1';
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => { toast.style.opacity = '0'; }, duration || 2200);
+  }
+
+  function buildSection(parent, text) {
+    const s = document.createElement('div');
+    s.className = 'xtk-sec';
+    s.textContent = text;
+    parent.appendChild(s);
+  }
+
+  function buildChipGroup(parent, title, items) {
+    buildSection(parent, title);
+    const box = document.createElement('div');
+    box.className = 'xtk-chipbox';
+    items.forEach(function (it) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'xtk-tog' + (it.checked ? ' on' : '');
+      b.textContent = it.label;
+      b.setAttribute('aria-pressed', it.checked ? 'true' : 'false');
+      if (it.tip) b.title = it.tip;
+      b.addEventListener('click', function () {
+        const v = !b.classList.contains('on');
+        b.classList.toggle('on', v);
+        b.setAttribute('aria-pressed', v ? 'true' : 'false');
+        it.onChange(v);
+      });
+      box.appendChild(b);
+    });
+    parent.appendChild(box);
+  }
+
+  function buildSlider(parent, o) {
+    const sec = document.createElement('div');
+    sec.className = 'xtk-slider';
+    sec.innerHTML =
+      '<div class="xtk-slider-head"><span class="xtk-slider-label"></span><span class="xtk-slider-val"></span></div>' +
+      '<input type="range" class="xtk-range" />' +
+      '<div class="xtk-chips"></div>';
+    sec.querySelector('.xtk-slider-label').textContent = o.label;
+    const val = sec.querySelector('.xtk-slider-val');
+    const range = sec.querySelector('.xtk-range');
+    range.min = String(o.min);
+    range.max = String(o.max);
+    range.step = String(o.step);
+    const box = sec.querySelector('.xtk-chips');
+    const chips = [];
+
+    function mark(v) {
+      val.textContent = o.format(v);
+      chips.forEach(function (c) { c.el.classList.toggle('active', v === c.value); });
+    }
+    function sync() {
+      const v = o.get();
+      mark(v);
+      range.value = String(v > 0 ? v : o.min);
+    }
+
+    o.presets.forEach(function (p) {
+      const el = document.createElement('div');
+      el.className = 'xtk-chip';
+      el.textContent = p.label;
+      el.addEventListener('click', function () { o.set(p.value); sync(); });
+      box.appendChild(el);
+      chips.push({ el: el, value: p.value });
+    });
+
+    let pending = 0, latest = 0;
+    range.addEventListener('input', function () {
+      latest = Number(range.value);
+      mark(latest);
+      if (pending) return;
+      pending = requestAnimationFrame(function () {
+        pending = 0;
+        o.set(latest);
+        sync();
+      });
+    });
+
+    sync();
+    parent.appendChild(sec);
+  }
+
+  /* =====================================================================
+   *  2. 模块 A：关键词屏蔽（Xblock / Word Filter）
+   * ===================================================================== */
+  const XB = (function () {
+    const STORAGE_KEY = 'x_kw_local_filter_v4';
+    const TOTAL_COUNT_KEY = 'x_kw_total_hidden_v1';
+    const DEFAULT_VERSION_KEY = 'x_kw_default_rules_version_v1';
+    const ENABLED_KEY = 'x_kw_module_enabled_v1';
+    const WEBDAV_CONFIG_KEY = 'x_kw_webdav_config_v1';
+    const WEBDAV_FIXED_SUBPATH = 'Xblock-X平台本地屏蔽脚本/rules.json';
+    const CLOUD_CHECK_KEY = 'x_kw_webdav_last_check_v1';
+    const CLOUD_CHECK_INTERVAL = 5 * 60 * 1000;
+    const FEEDBACK_URL = IS_ZH
+      ? 'https://greasyfork.org/zh-CN/scripts/587384'
+      : 'https://greasyfork.org/en/scripts/587384';
+
+    const DEFAULT_RULES_VERSIONED = [
+      { type: 'name', value: '破处', v: 1 },
+      { type: 'name', value: '外围', v: 1 },
+      { type: 'name', value: '处男', v: 1 },
+      { type: 'name', value: '炮友', v: 1 },
+      { type: 'name', value: '一夜情', v: 1 },
+      { type: 'name', value: '约炮', v: 1 },
+      { type: 'name', value: '固炮', v: 1 },
+      { type: 'name', value: '约p', v: 2 },
+      { type: 'name', value: '寻欢必备', v: 2 },
+      { type: 'name', value: '主人任务', v: 2 },
+      { type: 'name', value: '线下资源', v: 2 },
+      { type: 'name', value: '真实约见', v: 2 },
+      { type: 'name', value: 'chu男', v: 2 },
+      { type: 'name', value: '涩播', v: 2 },
+      { type: 'name', value: '专业牵线', v: 2 },
+      { type: 'name', value: '无偿线下', v: 2 },
+      { type: 'name', value: '线下资源入口', v: 2 },
+      { type: 'content', value: '/刷了半天的X.*?主页能打/', v: 2 },
+      { type: 'content', value: '/比她好看的.*?没她骚/', v: 2 },
+      { type: 'content', value: '/30\\+的.*?体制内老师/', v: 2 },
+      { type: 'content', value: '/体制内老师.*?sao的很/', v: 2 },
+      { type: 'content', value: '/sao货.*?没人比她sao/', v: 2 },
+      { type: 'content', value: '/30\\+.*?太涩了.*?顶不住/', v: 2 },
+      { type: 'content', value: '/推特.*?第一骚/', v: 2 },
+      { type: 'content', value: '/刷了半天.*?主页能打/', v: 3 },
+      { type: 'content', value: '/太涩了.*?顶不住/', v: 3 },
+    ];
+    const CURRENT_DEFAULT_VERSION = 3;
+
+    const savedEnabled = localStorage.getItem(ENABLED_KEY);
+    let enabled = savedEnabled !== null ? savedEnabled !== '0' : IS_EXISTING_USER;
+    let rulesList = [];
+    let hiddenCountSession = 0;
+    let activeTab = 'name';
+    let searchQuery = '';
+    let menuBody = null;
+    let counterEl = null;
+    let started = false;
+    let observedTarget = null;
+    let scanTimeout = null;
+    let autoBackupTimer = null;
+
+    function saveRules(rules) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(rules));
+    }
+
+    function resetToDefaults() {
+      const defaults = IS_ZH
+        ? DEFAULT_RULES_VERSIONED.map(r => ({ type: r.type, value: r.value }))
+        : [];
+      saveRules(defaults);
+      if (IS_ZH) localStorage.setItem(DEFAULT_VERSION_KEY, String(CURRENT_DEFAULT_VERSION));
+      return defaults;
+    }
+
+    function loadRules() {
+      let rules;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        rules = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(rules)) rules = [];
+      } catch (e) {
+        rules = [];
+      }
+
+      if (IS_ZH) {
+        const appliedVersion = parseInt(localStorage.getItem(DEFAULT_VERSION_KEY) || '0', 10);
+        if (appliedVersion < CURRENT_DEFAULT_VERSION) {
+          const existingKeys = new Set(rules.map(r => r.type + '::' + r.value));
+          DEFAULT_RULES_VERSIONED.forEach(dr => {
+            if (dr.v > appliedVersion) {
+              const key = dr.type + '::' + dr.value;
+              if (!existingKeys.has(key)) {
+                rules.push({ type: dr.type, value: dr.value });
+                existingKeys.add(key);
+              }
+            }
+          });
+          localStorage.setItem(DEFAULT_VERSION_KEY, String(CURRENT_DEFAULT_VERSION));
+          saveRules(rules);
+        }
+      }
+      return rules;
+    }
+
+    function getCumulativeCount() {
+      return parseInt(localStorage.getItem(TOTAL_COUNT_KEY) || '0', 10);
+    }
+
+    function addCumulativeCount() {
+      const next = getCumulativeCount() + 1;
+      localStorage.setItem(TOTAL_COUNT_KEY, String(next));
+      return next;
+    }
+
+    function copyToClipboard(str) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(str);
+      }
+      return new Promise((resolve, reject) => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = str;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          resolve();
+        } catch (e) { reject(e); }
+      });
+    }
+
+    function parseImportText(text) {
+      const trimmed = (text || '').trim();
+      if (!trimmed) return [];
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter(r => r && typeof r.value === 'string' && (r.type === 'name' || r.type === 'content'))
+            .map(r => ({ type: r.type, value: r.value.trim() }))
+            .filter(r => r.value);
+        }
+      } catch (e) {}
+      return trimmed.split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+          const isRegex = line.startsWith('/') && line.endsWith('/') && line.length > 2;
+          return { type: isRegex ? 'content' : 'name', value: line };
+        });
+    }
+
+    function mergeIncomingRules(incoming) {
+      if (!incoming || incoming.length === 0) {
+        return { added: 0, skippedDup: 0, skippedInvalid: 0 };
+      }
+      const existingKeys = new Set(rulesList.map(r => r.type + '::' + r.value));
+      let added = 0, skippedDup = 0, skippedInvalid = 0;
+      incoming.forEach(r => {
+        if (r.type === 'content' && r.value.startsWith('/') && r.value.endsWith('/') && r.value.length > 2) {
+          try {
+            new RegExp(r.value.slice(1, -1));
+          } catch (e) {
+            skippedInvalid++;
+            return;
+          }
+        }
+        const key = r.type + '::' + r.value;
+        if (existingKeys.has(key)) {
+          skippedDup++;
+          return;
+        }
+        rulesList.push(r);
+        existingKeys.add(key);
+        added++;
+      });
+      saveRules(rulesList);
+      scanAndHideTweets();
+      scheduleAutoBackup();
+      return { added, skippedDup, skippedInvalid };
+    }
+
+    function importRulesFromText(text) {
+      const incoming = parseImportText(text);
+      if (incoming.length === 0) {
+        alert(L('没有识别到有效的规则，请检查粘贴的内容格式。', 'No valid rules found. Please check the format.'));
+        return;
+      }
+      const result = mergeIncomingRules(incoming);
+      let msg = L(`导入完成：新增 ${result.added} 条`, `Imported: ${result.added} added`);
+      if (result.skippedDup) msg += L(`，跳过重复 ${result.skippedDup} 条`, `, ${result.skippedDup} duplicates skipped`);
+      if (result.skippedInvalid) msg += L(`，跳过格式有误的正则 ${result.skippedInvalid} 条`, `, ${result.skippedInvalid} invalid regex skipped`);
+      alert(msg + (IS_ZH ? '。' : '.'));
+    }
+
+    function loadWebdavConfig() {
+      let cfg;
+      try {
+        const raw = localStorage.getItem(WEBDAV_CONFIG_KEY);
+        cfg = raw ? JSON.parse(raw) : { base: '', username: '', password: '', autoBackup: false };
+      } catch (e) {
+        cfg = { base: '', username: '', password: '', autoBackup: false };
+      }
+      if (cfg.base === undefined) {
+        let base = cfg.url || '';
+        if (base.endsWith(WEBDAV_FIXED_SUBPATH)) {
+          base = base.slice(0, -WEBDAV_FIXED_SUBPATH.length);
+        }
+        cfg = { base, username: cfg.username || '', password: cfg.password || '', autoBackup: false };
+        saveWebdavConfig(cfg);
+      }
+      if (cfg.autoBackup === undefined) cfg.autoBackup = false;
+      return cfg;
+    }
+
+    function saveWebdavConfig(cfg) {
+      localStorage.setItem(WEBDAV_CONFIG_KEY, JSON.stringify(cfg));
+    }
+
+    function buildFullWebdavUrl(base) {
+      let b = (base || '').trim();
+      if (!b) return '';
+      if (!b.endsWith('/')) b += '/';
+      return b + WEBDAV_FIXED_SUBPATH;
+    }
+
+    function webdavRequest({ method, url, user, pass, data, headers }) {
+      return new Promise((resolve, reject) => {
+        if (typeof GM_xmlhttpRequest === 'undefined') {
+          reject(new Error(L('当前环境不支持跨域请求。', 'Cross-origin requests are not supported here.')));
+          return;
+        }
+        const finalHeaders = Object.assign({}, headers || {});
+        if (user) {
+          finalHeaders.Authorization = 'Basic ' + btoa(unescape(encodeURIComponent(user + ':' + pass)));
+        }
+        GM_xmlhttpRequest({
+          method,
+          url,
+          headers: finalHeaders,
+          data,
+          onload: (res) => {
+            if (res.status >= 200 && res.status < 300) {
+              resolve(res);
+            } else {
+              const bodySnippet = (res.responseText || '').trim().slice(0, 200);
+              const err = new Error(L(`请求失败，状态码 ${res.status}`, `Request failed (HTTP ${res.status})`) + (bodySnippet ? ': ' + bodySnippet : ''));
+              reject(err);
+            }
+          },
+          onerror: () => reject(new Error(L('请求失败，请检查网络或服务器配置。', 'Network error. Check connection or server URL.'))),
+          ontimeout: () => reject(new Error(L('请求超时。', 'Request timed out.'))),
+        });
+      });
+    }
+
+    function ensureRemoteDirectories(fileUrl, user, pass) {
+      let dirs;
+      try {
+        const u = new URL(fileUrl);
+        const segments = u.pathname.split('/').filter(Boolean);
+        segments.pop();
+        dirs = [];
+        let acc = '';
+        segments.forEach(seg => {
+          acc += '/' + seg;
+          dirs.push(u.origin + acc + '/');
+        });
+      } catch (e) {
+        return Promise.reject(new Error(L('WebDAV 地址格式不正确。', 'Invalid WebDAV URL.')));
+      }
+
+      let chain = Promise.resolve();
+      dirs.forEach(dirUrl => {
+        chain = chain.then(() =>
+          webdavRequest({ method: 'MKCOL', url: dirUrl, user, pass }).catch(() => {})
+        );
+      });
+      return chain;
+    }
+
+    function showCloudUpdateBanner(cloudCount, localCount, onAccept) {
+      if (!rootEl) return;
+      const old = rootEl.querySelector('.xtk-banner');
+      if (old) old.remove();
+
+      const banner = document.createElement('div');
+      banner.className = 'xtk-banner';
+      banner.innerHTML = `
+        ${L(`云端备份有 ${cloudCount} 条规则，比本地（${localCount} 条）多。`, `Cloud backup has ${cloudCount} rules (local: ${localCount}).`)}
+        <div class="xtk-banner-btns">
+          <span class="xtk-bbtn xtk-bbtn-primary" data-r="ok">${L('合并到本地', 'Merge')}</span>
+          <span class="xtk-bbtn" data-r="no">${L('忽略', 'Ignore')}</span>
+        </div>`;
+      rootEl.appendChild(banner);
+      placeFloating(banner);
+      banner.querySelector('[data-r="ok"]').onclick = () => { onAccept(); banner.remove(); };
+      banner.querySelector('[data-r="no"]').onclick = () => { banner.remove(); };
+    }
+
+    function checkCloudForUpdates() {
+      if (!enabled) return;
+      const cfg = loadWebdavConfig();
+      if (!cfg.base) return;
+
+      const last = parseInt(localStorage.getItem(CLOUD_CHECK_KEY) || '0', 10);
+      if (Date.now() - last < CLOUD_CHECK_INTERVAL) return;
+      localStorage.setItem(CLOUD_CHECK_KEY, String(Date.now()));
+
+      const fullUrl = buildFullWebdavUrl(cfg.base);
+      webdavRequest({ method: 'GET', url: fullUrl, user: cfg.username, pass: cfg.password })
+        .then(res => {
+          let parsed;
+          try { parsed = JSON.parse(res.responseText); } catch (e) { return; }
+          if (!Array.isArray(parsed)) return;
+          if (parsed.length > rulesList.length) {
+            showCloudUpdateBanner(parsed.length, rulesList.length, () => {
+              const result = mergeIncomingRules(parsed);
+              if (menuBody) renderRuleTabsAndList();
+              unhideAll();
+              scanAndHideTweets();
+              showToast(L(`已合并 ${result.added} 条新规则`, `Merged ${result.added} new rules`), false);
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    function scheduleAutoBackup() {
+      const cfg = loadWebdavConfig();
+      if (!cfg.autoBackup || !cfg.base) return;
+      if (autoBackupTimer) clearTimeout(autoBackupTimer);
+      autoBackupTimer = setTimeout(() => {
+        backupToWebdav(cfg, { silent: true });
+      }, 60000);
+    }
+
+    function backupToWebdav(cfg, opts) {
+      opts = opts || {};
+      if (!cfg.base) {
+        if (!opts.silent) alert(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'));
+        return;
+      }
+      const fullUrl = buildFullWebdavUrl(cfg.base);
+      const payload = JSON.stringify(rulesList);
+      ensureRemoteDirectories(fullUrl, cfg.username, cfg.password)
+        .catch(() => {})
+        .then(() => webdavRequest({
+          method: 'PUT',
+          url: fullUrl,
+          user: cfg.username,
+          pass: cfg.password,
+          data: payload,
+          headers: { 'Content-Type': 'application/json' },
+        }))
+        .then(() => {
+          if (opts.silent) {
+            showToast(L('☁ 已自动备份', '☁ Synced to WebDAV'), false);
+          } else {
+            alert(L('已备份到 WebDAV。', 'Backed up to WebDAV.'));
+          }
+        })
+        .catch(err => {
+          if (opts.silent) {
+            showToast(L('自动备份失败', 'Auto-sync failed'), true);
+          } else {
+            alert(L('备份失败：', 'Backup failed: ') + err.message);
+          }
+        });
+    }
+
+    function restoreFromWebdav(cfg) {
+      if (!cfg.base) {
+        alert(L('请先填写 WebDAV 根地址。', 'Please enter your WebDAV base URL first.'));
+        return;
+      }
+      const fullUrl = buildFullWebdavUrl(cfg.base);
+      if (!confirm(L('将用云端备份覆盖当前规则清单，本地未备份过的改动会丢失，确定要继续吗？', 'Overwrite local rules with cloud backup? Unsaved local changes will be lost.'))) return;
+      webdavRequest({
+        method: 'GET',
+        url: fullUrl,
+        user: cfg.username,
+        pass: cfg.password,
+      }).then(res => {
+        let parsed;
+        try { parsed = JSON.parse(res.responseText); } catch (e) { throw new Error(L('云端文件格式不正确。', 'Invalid cloud file format.')); }
+        if (!Array.isArray(parsed)) throw new Error(L('云端文件格式不正确。', 'Invalid cloud file format.'));
+        rulesList = parsed.filter(r => r && typeof r.value === 'string' && (r.type === 'name' || r.type === 'content'));
+        saveRules(rulesList);
+        renderRuleTabsAndList();
+        unhideAll();
+        scanAndHideTweets();
+        alert(L('已从 WebDAV 恢复。', 'Restored from WebDAV.'));
+      }).catch(err => {
+        alert(L('恢复失败：', 'Restore failed: ') + err.message);
+      });
+    }
+
+    function clearVirtualHide(el) {
+      ['display', 'height', 'min-height', 'max-height', 'margin', 'padding', 'border', 'overflow', 'opacity', 'pointer-events'].forEach(p => el.style.removeProperty(p));
+      el.removeAttribute('data-xtk-virt');
+    }
+
+    function unhideAll() {
+      document.querySelectorAll('[data-xtk-hid]').forEach(el => {
+        if (el.hasAttribute('data-xtk-virt')) clearVirtualHide(el);
+        else el.style.display = '';
+        el.removeAttribute('data-xtk-hid');
+      });
+    }
+
+    const ruleCache = new Map();
+    function compileRule(rule) {
+      const key = rule.type + '\u0000' + rule.value;
+      let c = ruleCache.get(key);
+      if (c) return c;
+      const kw = rule.value.trim();
+      if (kw.startsWith('/') && kw.endsWith('/') && kw.length > 2) {
+        let re = null;
+        try { re = new RegExp(kw.slice(1, -1), 'i'); } catch (e) {}
+        c = { re, kw: '' };
+      } else {
+        c = { re: null, kw: kw.toLowerCase() };
+      }
+      ruleCache.set(key, c);
+      return c;
+    }
+
+    const COUNTED_KEY = 'x_kw_counted_ids_v1';
+    const countedIds = new Set();
+    try { JSON.parse(localStorage.getItem(COUNTED_KEY) || '[]').forEach(id => countedIds.add(id)); } catch (e) {}
+    const countedEls = new WeakSet();
+    let persistTimer = null;
+    function persistCounted() {
+      if (persistTimer) return;
+      persistTimer = setTimeout(() => {
+        persistTimer = null;
+        try { localStorage.setItem(COUNTED_KEY, JSON.stringify(Array.from(countedIds).slice(-3000))); } catch (e) {}
+      }, 1500);
+    }
+    function tweetIdOf(article) {
+      const links = article.querySelectorAll('a[href*="/status/"]');
+      for (let i = 0; i < links.length; i++) {
+        const a = links[i];
+        if (a.closest('article') !== article) continue;
+        const m = (a.getAttribute('href') || '').match(/\/status\/(\d+)/);
+        if (m) return m[1];
+      }
+      return null;
+    }
+    function countOnce(article) {
+      const id = tweetIdOf(article);
+      if (id) {
+        if (countedIds.has(id)) return;
+        countedIds.add(id);
+        persistCounted();
+      } else {
+        if (countedEls.has(article)) return;
+        countedEls.add(article);
+      }
+      hiddenCountSession++;
+      addCumulativeCount();
+      updateCounterUI();
+    }
+
+    function getDisplayNameInfo(article) {
+      const legacy = article.querySelector('[data-testid="User-Name"]');
+      if (legacy && legacy.closest('article') === article) {
+        const firstLine = legacy.querySelector('div:first-child') || legacy;
+        let text = '';
+        firstLine.querySelectorAll('span').forEach(sp => {
+          if (!sp.querySelector('svg') && !sp.querySelector('img')) {
+            const t = sp.textContent.trim();
+            if (t && !t.startsWith('@') && !text) text = t;
+          }
+        });
+        return {
+          host: legacy,
+          name: text || (firstLine.textContent || '').split('@')[0].trim()
+        };
+      }
+      const links = article.querySelectorAll('a[href^="/"]');
+      for (let i = 0; i < links.length; i++) {
+        const a = links[i];
+        if (a.closest('article') !== article) continue;
+        if (a.closest('div[dir="auto"]')) continue;
+        const href = a.getAttribute('href') || '';
+        if (!/^\/[A-Za-z0-9_]{1,30}$/.test(href)) continue;
+        const dn = a.querySelector('div[dir="auto"]');
+        if (dn && dn.textContent.trim()) {
+          const headerRow = (a.parentElement && a.parentElement.parentElement) || a.parentElement;
+          return {
+            host: headerRow,
+            name: dn.textContent.trim()
+          };
+        }
+      }
+      return null;
+    }
+
+    function collectTweetTexts(article) {
+      let nameText = '';
+      const legacyNames = article.querySelectorAll('[data-testid="User-Name"]');
+      if (legacyNames.length > 0) {
+        legacyNames.forEach(block => { nameText += (block.textContent || '') + ' '; });
+      } else {
+        article.querySelectorAll('a[href^="/"]').forEach(a => {
+          if (a.closest('div[dir="auto"]')) return;
+          const href = a.getAttribute('href') || '';
+          if (!/^\/[A-Za-z0-9_]{1,30}$/.test(href)) return;
+          const dn = a.querySelector('div[dir="auto"]');
+          if (dn) nameText += dn.textContent + ' ';
+          a.querySelectorAll('span').forEach(sp => {
+            if (!sp.children.length) {
+              const t = sp.textContent.trim();
+              if (t.startsWith('@')) nameText += t + ' ';
+            }
+          });
+        });
+      }
+
+      let contentText = '';
+      const legacyTexts = article.querySelectorAll('[data-testid="tweetText"]');
+      if (legacyTexts.length > 0) {
+        legacyTexts.forEach(block => { contentText += (block.textContent || '') + ' '; });
+      } else {
+        article.querySelectorAll('div[dir="auto"]:not(a *)').forEach(block => {
+          contentText += (block.textContent || '') + ' ';
+        });
+      }
+      return { nameText, contentText };
+    }
+
+    function getTweetContainer(article) {
+      const legacyCell = article.closest('[data-testid="cellInnerDiv"]');
+      if (legacyCell) return legacyCell;
+      const li = article.closest('li');
+      if (li && li.firstElementChild && li.firstElementChild.contains(article)) {
+        return li.firstElementChild;
+      }
+      return li || article;
+    }
+
+    function scanAndHideTweets() {
+      if (!enabled) return;
+      const scope = document.querySelector('main, main[role="main"]') || document;
+      const articles = scope.querySelectorAll('article:not(article article)');
+
+      articles.forEach(article => {
+        const container = getTweetContainer(article);
+
+        const dnInfo = getDisplayNameInfo(article);
+        if (dnInfo && dnInfo.host && !dnInfo.host.querySelector('.xtk-qb-btn')) {
+          const qb = document.createElement('span');
+          qb.className = 'xtk-qb-btn';
+          qb.title = L('一键屏蔽此昵称关键词', 'Filter this display name');
+          qb.innerHTML = ICONS.block;
+          const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+          qb.addEventListener('pointerdown', stop);
+          qb.addEventListener('mousedown', stop);
+          qb.addEventListener('click', (e) => {
+            stop(e);
+            const latest = getDisplayNameInfo(article);
+            const displayName = (latest && latest.name) || dnInfo.name;
+            if (!displayName) {
+              showToast(L('未能提取到有效昵称', 'Could not extract display name'), true);
+              return;
+            }
+            const exists = rulesList.some(r => r.type === 'name' && r.value === displayName);
+            if (!exists) {
+              rulesList.push({ type: 'name', value: displayName });
+              saveRules(rulesList);
+              renderRuleTabsAndList();
+              scheduleAutoBackup();
+            }
+            scanAndHideTweets();
+            showToast(
+              exists
+                ? L(`「${displayName}」已在屏蔽列表中`, `"${displayName}" is already filtered`)
+                : L(`已屏蔽昵称含「${displayName}」的内容`, `Filtered "${displayName}"`),
+              false
+            );
+          });
+          dnInfo.host.appendChild(qb);
+        }
+
+        if (rulesList.length === 0) return;
+
+        const { nameText, contentText } = collectTweetTexts(article);
+        const lowerNameText = nameText.toLowerCase();
+        const lowerContentText = contentText.toLowerCase();
+
+        let shouldHide = false;
+        for (const rule of rulesList) {
+          const c = compileRule(rule);
+          const isName = rule.type === 'name';
+          const targetText = isName ? lowerNameText : lowerContentText;
+          if (!targetText) continue;
+
+          let isMatch = false;
+          if (c.re) {
+            isMatch = c.re.test(isName ? nameText : contentText);
+          } else if (c.kw) {
+            isMatch = targetText.includes(c.kw);
+          }
+          if (isMatch) {
+            shouldHide = true;
+            break;
+          }
+        }
+
+        if (shouldHide) {
+          if (!container.hasAttribute('data-xtk-hid')) {
+            if (container.parentElement && container.parentElement.tagName === 'LI') {
+              container.style.setProperty('display', 'block', 'important');
+              container.style.setProperty('height', '1px', 'important');
+              container.style.setProperty('min-height', '0', 'important');
+              container.style.setProperty('max-height', '1px', 'important');
+              container.style.setProperty('margin', '0', 'important');
+              container.style.setProperty('padding', '0', 'important');
+              container.style.setProperty('border', '0', 'important');
+              container.style.setProperty('overflow', 'hidden', 'important');
+              container.style.setProperty('opacity', '0', 'important');
+              container.style.setProperty('pointer-events', 'none', 'important');
+              container.setAttribute('data-xtk-virt', '1');
+            } else {
+              container.style.display = 'none';
+            }
+            container.setAttribute('data-xtk-hid', '1');
+            countOnce(article);
+          }
+        } else if (container.hasAttribute('data-xtk-hid')) {
+          if (container.hasAttribute('data-xtk-virt')) clearVirtualHide(container);
+          else container.style.display = '';
+          container.removeAttribute('data-xtk-hid');
+        }
+      });
+    }
+
+    const observer = new MutationObserver((mutations) => {
+      const hasNewNodes = mutations.some(m => m.addedNodes.length > 0);
+      if (!hasNewNodes) return;
+      if (scanTimeout) clearTimeout(scanTimeout);
+      scanTimeout = setTimeout(scanAndHideTweets, 150);
+    });
+
+    function startObserver() {
+      const timeline = document.querySelector('main, main[role="main"]') || document.body;
+      if (observedTarget === timeline && timeline.isConnected) return;
+      observer.disconnect();
+      observer.observe(timeline, { childList: true, subtree: true });
+      observedTarget = timeline;
+      scanAndHideTweets();
+    }
+
+    function watchdog() {
+      if (!started) return;
+      const m = document.querySelector('main, main[role="main"]');
+      if (!observedTarget || !observedTarget.isConnected || (m && observedTarget === document.body)) {
+        startObserver();
+      }
+    }
+
+    window.addEventListener('xtk:route-change', () => {
+      if (enabled) setTimeout(scanAndHideTweets, 120);
+    });
+
+    function updateCounterUI() {
+      if (counterEl) {
+        counterEl.innerHTML = IS_ZH
+          ? `本次已拦截: <b>${hiddenCountSession}</b> 条 &nbsp;|&nbsp; 累计总拦截: <b>${getCumulativeCount()}</b> 条`
+          : `Session: <b>${hiddenCountSession}</b> &nbsp;|&nbsp; Total hidden: <b>${getCumulativeCount()}</b>`;
+      }
+    }
+
+    function renderRuleTabsAndList() {
+      if (!menuBody) return;
+      const q = (r) => menuBody.querySelector('[data-r="' + r + '"]');
+      const listContainer = q('list');
+      const tabNameEl = q('tab-name');
+      const tabContentEl = q('tab-content');
+      const nameCount = rulesList.filter(r => r.type === 'name').length;
+      const contentCount = rulesList.filter(r => r.type === 'content').length;
+      tabNameEl.innerHTML = `${L('昵称规则', 'Names')} (${nameCount})`;
+      tabContentEl.innerHTML = `${L('正文规则', 'Posts')} (${contentCount})`;
+      tabNameEl.classList.toggle('active', activeTab === 'name');
+      tabContentEl.classList.toggle('active', activeTab === 'content');
+      listContainer.innerHTML = '';
+      const filteredRules = rulesList.filter(r => r.type === activeTab && r.value.toLowerCase().includes(searchQuery.toLowerCase()));
+      if (filteredRules.length === 0) {
+        listContainer.innerHTML = `<div class="xtk-empty">${L('暂无匹配的规则', 'No matching rules')}</div>`;
+        return;
+      }
+      filteredRules.forEach((rule) => {
+        const item = document.createElement('div');
+        item.className = 'xtk-li';
+        const isRegex = rule.value.startsWith('/') && rule.value.endsWith('/');
+        const textContainer = document.createElement('div');
+        textContainer.className = 'xtk-li-t';
+        const safeKw = rule.value.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (isRegex) {
+          textContainer.innerHTML = `<span class="xtk-tag-re">${L('正则', 'Regex')}</span>${safeKw}`;
+        } else {
+          textContainer.textContent = rule.value;
+        }
+        const delBtn = document.createElement('span');
+        delBtn.className = 'xtk-li-del';
+        delBtn.textContent = L('删除', 'Remove');
+        delBtn.onclick = () => {
+          const realIndex = rulesList.findIndex(r => r.type === rule.type && r.value === rule.value);
+          if (realIndex > -1) {
+            rulesList.splice(realIndex, 1);
+            saveRules(rulesList);
+            renderRuleTabsAndList();
+            unhideAll();
+            scanAndHideTweets();
+            scheduleAutoBackup();
+          }
+        };
+        item.appendChild(textContainer);
+        item.appendChild(delBtn);
+        listContainer.appendChild(item);
+      });
+    }
+
+    function buildMenu(body) {
+      menuBody = body;
+      const exportLabel = L('↓ 导出规则', '↓ Export');
+      body.innerHTML = `
+        <div class="xtk-xb-add">
+          <div class="xtk-addgroup">
+            <select class="xtk-select" data-r="type" title="${L('要屏蔽的内容类型', 'Target field')}">
+              <option value="name">${L('昵称', 'Name')}</option>
+              <option value="content">${L('正文', 'Post')}</option>
+            </select>
+            <input class="xtk-input" data-r="input" type="text" placeholder="${L('拦截词，支持 /正则/', 'Keyword or /regex/')}" autocomplete="off" spellcheck="false" />
+          </div>
+          <button class="xtk-btn xtk-btn-primary xtk-addbtn" data-r="add" type="button">${L('添加', 'Add')}</button>
+        </div>
+        <div class="xtk-counter" data-r="counter"></div>
+        <div class="xtk-box">
+          <div class="xtk-tabs">
+            <div class="xtk-tab" data-r="tab-name">${L('昵称规则', 'Names')}</div>
+            <div class="xtk-tab" data-r="tab-content">${L('正文规则', 'Posts')}</div>
+          </div>
+          <div class="xtk-search"><input class="xtk-input xtk-input-sm" data-r="search" type="text" placeholder="${L('搜索当前列表中的规则...', 'Filter rules...')}" autocomplete="off" spellcheck="false" /></div>
+          <div class="xtk-list" data-r="list"></div>
+        </div>
+        <div class="xtk-links">
+          <span class="xtk-link" data-r="export">${exportLabel}</span>
+          <span class="xtk-link" data-r="import-toggle">${L('↑ 导入规则', '↑ Import')}</span>
+          <span class="xtk-link xtk-link-danger" data-r="reset">${L('↺ 恢复默认', '↺ Reset')}</span>
+        </div>
+        <div data-r="import-box" style="display:none; margin-top:8px;">
+          <textarea class="xtk-input xtk-textarea" data-r="import-text" placeholder="${L('粘贴规则，每行一个词；也支持粘贴导出的 JSON', 'One keyword or /regex/ per line, or JSON')}"></textarea>
+          <div class="xtk-btnrow">
+            <button class="xtk-btn xtk-btn-primary xtk-btn-flex" data-r="import-confirm" type="button">${L('确认导入', 'Import')}</button>
+            <button class="xtk-btn xtk-btn-ghost xtk-btn-flex" data-r="import-cancel" type="button">${L('取消', 'Cancel')}</button>
+          </div>
+        </div>
+        <div class="xtk-links">
+          <span class="xtk-link" data-r="webdav-toggle">${L('☁ WebDAV 备份', '☁ WebDAV Sync')}</span>
+          <span class="xtk-link xtk-link-primary" data-r="feedback">${L('💬 反馈问题', '💬 Feedback')}</span>
+        </div>
+        <div data-r="webdav-box" style="display:none; margin-top:8px;">
+          <input class="xtk-input xtk-input-sm" data-r="webdav-base" type="text" placeholder="${L('WebDAV 根地址，如 https://dav.example.com/', 'WebDAV URL, e.g. https://dav.example.com/')}" autocomplete="off" />
+          <div class="xtk-btnrow" style="margin:6px 0;">
+            <input class="xtk-input xtk-input-sm" data-r="webdav-user" type="text" placeholder="${L('用户名', 'Username')}" autocomplete="off" />
+            <input class="xtk-input xtk-input-sm" data-r="webdav-pass" type="password" placeholder="${L('密码', 'Password')}" autocomplete="new-password" />
+          </div>
+          <div class="xtk-btnrow">
+            <button class="xtk-btn xtk-btn-primary xtk-btn-flex" data-r="webdav-backup" type="button">${L('备份到云端', 'Backup')}</button>
+            <button class="xtk-btn xtk-btn-ghost xtk-btn-flex" data-r="webdav-restore" type="button">${L('从云端恢复', 'Restore')}</button>
+          </div>
+          <label class="xtk-check"><input data-r="webdav-auto" type="checkbox" /> ${L('停止编辑 1 分钟后自动备份到云端', 'Auto-sync 1 min after editing')}</label>
+        </div>
+      `;
+      const q = (r) => body.querySelector('[data-r="' + r + '"]');
+      counterEl = q('counter');
+      renderRuleTabsAndList();
+      updateCounterUI();
+
+      q('tab-name').onclick = () => { activeTab = 'name'; renderRuleTabsAndList(); };
+      q('tab-content').onclick = () => { activeTab = 'content'; renderRuleTabsAndList(); };
+      q('search').addEventListener('input', (e) => {
+        searchQuery = e.target.value.trim();
+        renderRuleTabsAndList();
+      });
+
+      q('add').onclick = () => {
+        const input = q('input');
+        const typeSelect = q('type');
+        const kw = input.value.trim();
+        const type = typeSelect.value;
+        if (!kw) return;
+        if (kw.startsWith('/') && kw.endsWith('/') && kw.length > 2) {
+          try { new RegExp(kw.slice(1, -1)); } catch (e) { alert(L('正则表达式格式有误：', 'Invalid regex: ') + e.message); return; }
+        }
+        const exists = rulesList.some(r => r.type === type && r.value === kw);
+        if (!exists) {
+          rulesList.push({ type, value: kw });
+          saveRules(rulesList);
+          if (activeTab !== type) activeTab = type;
+          q('search').value = '';
+          searchQuery = '';
+          renderRuleTabsAndList();
+          scanAndHideTweets();
+          scheduleAutoBackup();
+        }
+        input.value = '';
+      };
+      q('input').addEventListener('keypress', function (e) {
+        if (e.key === 'Enter') q('add').click();
+      });
+
+      q('reset').onclick = () => {
+        const ok = confirm(L('将恢复为脚本自带的默认规则清单，确定继续吗？', 'Reset all filter rules to default?'));
+        if (!ok) return;
+        rulesList = resetToDefaults();
+        if (activeTab !== 'name') activeTab = 'name';
+        searchQuery = '';
+        q('search').value = '';
+        renderRuleTabsAndList();
+        unhideAll();
+        scanAndHideTweets();
+        scheduleAutoBackup();
+      };
+
+      const exportLink = q('export');
+      exportLink.onclick = () => {
+        const text = JSON.stringify(rulesList);
+        copyToClipboard(text).then(() => {
+          exportLink.textContent = L('已复制 ✓', 'Copied ✓');
+          setTimeout(() => { exportLink.textContent = exportLabel; }, 1500);
+        }).catch(() => { prompt(L('自动复制失败，请手动复制：', 'Copy manually:'), text); });
+      };
+
+      const importBox = q('import-box');
+      const importTextarea = q('import-text');
+      q('import-toggle').onclick = () => {
+        const showing = importBox.style.display !== 'none';
+        importBox.style.display = showing ? 'none' : 'block';
+        if (!showing) importTextarea.focus();
+      };
+      q('import-cancel').onclick = () => {
+        importBox.style.display = 'none';
+        importTextarea.value = '';
+      };
+      q('import-confirm').onclick = () => {
+        importRulesFromText(importTextarea.value);
+        importTextarea.value = '';
+        importBox.style.display = 'none';
+        renderRuleTabsAndList();
+      };
+
+      q('feedback').onclick = () => {
+        window.open(FEEDBACK_URL, '_blank', 'noopener,noreferrer');
+      };
+
+      const webdavBox = q('webdav-box');
+      const webdavBaseInput = q('webdav-base');
+      const webdavUserInput = q('webdav-user');
+      const webdavPassInput = q('webdav-pass');
+      const webdavAutoCheckbox = q('webdav-auto');
+
+      const savedWebdavCfg = loadWebdavConfig();
+      webdavBaseInput.value = savedWebdavCfg.base || '';
+      webdavUserInput.value = savedWebdavCfg.username || '';
+      webdavPassInput.value = savedWebdavCfg.password || '';
+      webdavAutoCheckbox.checked = !!savedWebdavCfg.autoBackup;
+
+      function persistWebdavCfg() {
+        saveWebdavConfig({
+          base: webdavBaseInput.value.trim(),
+          username: webdavUserInput.value.trim(),
+          password: webdavPassInput.value,
+          autoBackup: webdavAutoCheckbox.checked,
+        });
+      }
+      webdavBaseInput.addEventListener('change', persistWebdavCfg);
+      webdavUserInput.addEventListener('change', persistWebdavCfg);
+      webdavPassInput.addEventListener('change', persistWebdavCfg);
+      webdavAutoCheckbox.addEventListener('change', persistWebdavCfg);
+
+      q('webdav-toggle').onclick = () => {
+        const showing = webdavBox.style.display !== 'none';
+        webdavBox.style.display = showing ? 'none' : 'block';
+      };
+      q('webdav-backup').onclick = () => {
+        persistWebdavCfg();
+        backupToWebdav(loadWebdavConfig());
+      };
+      q('webdav-restore').onclick = () => {
+        persistWebdavCfg();
+        restoreFromWebdav(loadWebdavConfig());
+      };
+    }
+
+    function setEnabled(v) {
+      enabled = !!v;
+      localStorage.setItem(ENABLED_KEY, enabled ? '1' : '0');
+      if (enabled) {
+        scanAndHideTweets();
+      } else {
+        unhideAll();
+      }
+    }
+
+    function init() {
+      rulesList = loadRules();
+      setTimeout(() => {
+        started = true;
+        startObserver();
+        checkCloudForUpdates();
+      }, 1500);
+    }
+
+    return {
+      id: 'xblock',
+      name: L('关键词屏蔽', 'Word Filter'),
+      subtitle: L('眼不见心不烦', 'Hide noisy posts'),
+      icon: ICONS.block,
+      hasMenu: true,
+      isEnabled: () => enabled,
+      setEnabled,
+      buildMenu,
+      init,
+      tick: watchdog
+    };
+  })();
+
+  /* =====================================================================
+   *  3. 模块 B：看图增强（缩放 / 拖拽 / 旋转）
+   * ===================================================================== */
+  const VW = (function () {
+    const ENABLED_KEY = 'x_viewer_enabled_v1';
+    let enabled = localStorage.getItem(ENABLED_KEY) !== '0';
+    let active = false;
+    let started = false;
+    let rafId = null;
+
+    let state = { scale: 1, rotate: 0, x: 0, y: 0, isDragging: false, dragMoved: false, startX: 0, startY: 0 };
+    let suppressNextClick = false;
+    let lastToolbarX = 0, lastToolbarY = 0, activeElement = null, toolbar = null, lastHref = location.href;
+    let lastFindTime = 0;
+    let lastElevateTime = 0;
+    const touchedElements = new Set();
+    function track(el) { if (el) touchedElements.add(el); }
+
+    const savedStyles = new Map();
+    function put(el, prop, val, pri) {
+      if (!el || !el.style) return;
+      let rec = savedStyles.get(el);
+      if (!rec) { rec = new Map(); savedStyles.set(el, rec); }
+      if (!rec.has(prop)) rec.set(prop, [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
+      if (val === '' || val == null) el.style.removeProperty(prop);
+      else el.style.setProperty(prop, val, pri || '');
+    }
+    function restoreProp(el, prop) {
+      const rec = savedStyles.get(el);
+      if (!rec || !rec.has(prop)) return;
+      const o = rec.get(prop);
+      el.style.removeProperty(prop);
+      if (o[0]) el.style.setProperty(prop, o[0], o[1]);
+      rec.delete(prop);
+    }
+    function restoreAllStyles() {
+      savedStyles.forEach((rec, el) => {
+        rec.forEach((o, prop) => {
+          el.style.removeProperty(prop);
+          if (o[0]) el.style.setProperty(prop, o[0], o[1]);
+        });
+      });
+      savedStyles.clear();
+    }
+
+    function isInsideScrollable(element) {
+      let el = element;
+      while (el && el !== document.body) {
+        const style = window.getComputedStyle(el);
+        if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight) return true;
+        el = el.parentElement;
+      }
+      return false;
+    }
+
+    function getModalContainer() {
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="dialog"]');
+      for (let i = dialogs.length - 1; i >= 0; i--) {
+        const d = dialogs[i];
+        if (d.closest('#xtk-root')) continue;
+        const r = d.getBoundingClientRect();
+        if (r.width >= window.innerWidth * 0.6 && r.height >= window.innerHeight * 0.6) return d;
+      }
+      return document.querySelector('#layers');
+    }
+
+    function getSidebar(modal) {
+      if (!modal) return null;
+      let sidebar = modal.querySelector('[data-testid="sidebarColumn"]')
+        || modal.querySelector('[role="complementary"]')
+        || modal.querySelector('[data-viewportview="true"]');
+      if (sidebar) return sidebar;
+
+      const layoutRow = modal.firstElementChild;
+      if (layoutRow && layoutRow.children.length >= 2) {
+        const modalRect = modal.getBoundingClientRect();
+        for (let i = 0; i < layoutRow.children.length; i++) {
+          const col = layoutRow.children[i];
+          const r = col.getBoundingClientRect();
+          if (r.width > 120 && r.width < modalRect.width * 0.55 && (col.querySelector('article') || r.left > modalRect.width * 0.4)) {
+            return col;
+          }
+        }
+      }
+      return null;
+    }
+
+    function getActionGroup(modal) {
+      if (!modal) return null;
+      const legacy = modal.querySelector('[data-testid="like"], [data-testid="unlike"], [data-testid="reply"], [data-testid="retweet"]');
+      if (legacy) return legacy.closest('[role="group"]');
+      const sidebar = getSidebar(modal);
+      const groups = modal.querySelectorAll('[role="group"]');
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        if (g.closest('article')) continue;
+        if (sidebar && sidebar.contains(g)) continue;
+        const r = g.getBoundingClientRect();
+        if (r.width > 100 && r.height > 20 && r.top > window.innerHeight * 0.45) return g;
+      }
+      return null;
+    }
+
+    function getAnchorPoint() {
+      const modal = getModalContainer();
+      const group = getActionGroup(modal);
+      if (group) {
+        const rect = group.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top };
+      }
+      const sidebar = getSidebar(modal);
+      if (sidebar) {
+        const sr = sidebar.getBoundingClientRect();
+        if (sr.left > 200) return { x: sr.left / 2, y: window.innerHeight - 48 };
+      }
+      return null;
+    }
+
+    function findCenterElement() {
+      const modal = getModalContainer();
+      if (!modal) return null;
+      const candidates = Array.from(modal.querySelectorAll('img, div[style*="background-image"]')).filter(el => {
+        const style = window.getComputedStyle(el);
+        return style.opacity !== '0' && style.visibility !== 'hidden';
+      });
+      let bestCandidate = null, minDistance = Infinity;
+      const anchor = getAnchorPoint();
+      const sidebar = getSidebar(modal);
+      const stageW = (sidebar && sidebar.getBoundingClientRect().left > 200) ? sidebar.getBoundingClientRect().left : window.innerWidth;
+      const centerX = anchor ? anchor.x : stageW / 2;
+      const centerY = window.innerHeight / 2;
+
+      candidates.forEach(el => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 50 || rect.height < 50) return;
+        if (sidebar && sidebar.contains(el)) return;
+        if (el.closest('article')) return;
+        const dist = Math.sqrt(Math.pow((rect.left + rect.width / 2) - centerX, 2) + Math.pow((rect.top + rect.height / 2) - centerY, 2));
+        if (dist < minDistance) { minDistance = dist; bestCandidate = el; }
+      });
+
+      if (bestCandidate && minDistance < 650) {
+        let target = bestCandidate, parent = target.parentElement;
+        for (let i = 0; i < 4; i++) {
+          if (parent && parent !== modal && parent.tagName === 'DIV' &&
+              Math.abs(parent.offsetWidth - bestCandidate.offsetWidth) < 50 &&
+              Math.abs(parent.offsetHeight - bestCandidate.offsetHeight) < 50) {
+            target = parent;
+          } else {
+            break;
+          }
+          parent = parent.parentElement;
+        }
+        return target;
+      }
+      return null;
+    }
+
+    function updateToolbarPosition() {
+      if (!toolbar) return;
+      const anchor = getAnchorPoint();
+      let targetX = anchor ? anchor.x : window.innerWidth / 2;
+      let targetY = anchor ? window.innerHeight - anchor.y + 10 : 40;
+      if (Math.abs(targetX - lastToolbarX) < 0.5 && Math.abs(targetY - lastToolbarY) < 0.5) return;
+      toolbar.style.left = targetX + 'px';
+      toolbar.style.bottom = targetY + 'px';
+      lastToolbarX = targetX; lastToolbarY = targetY;
+    }
+
+    function elevateUI() {
+      const modal = getModalContainer();
+      if (!modal) return;
+      const sidebar = getSidebar(modal);
+      const layoutRow = modal.firstElementChild;
+      if (sidebar) {
+        put(sidebar, 'z-index', '15000', 'important');
+        if (window.getComputedStyle(sidebar).position === 'static') put(sidebar, 'position', 'relative', 'important');
+        const rect = sidebar.getBoundingClientRect();
+        const looksLikeRealPanel = rect.height > 0 && rect.height < window.innerHeight * 4;
+        if (looksLikeRealPanel) {
+          const bodyBg = window.getComputedStyle(document.body).backgroundColor;
+          const solidBg = (bodyBg === 'rgba(0, 0, 0, 0)' || bodyBg === 'transparent') ? '#000' : bodyBg;
+          put(sidebar, 'background-color', solidBg, 'important');
+        } else {
+          restoreProp(sidebar, 'background-color');
+        }
+        track(sidebar);
+      }
+
+      const actionGroup = getActionGroup(modal);
+      if (actionGroup) {
+        let p = actionGroup;
+        for (let i = 0; i < 3; i++) {
+          if (!p || !p.style || p === modal || p === layoutRow) break;
+          if (sidebar && p.parentElement === sidebar.parentElement) break;
+          put(p, 'z-index', '20000', 'important');
+          if (window.getComputedStyle(p).position === 'static') put(p, 'position', 'relative', 'important');
+          track(p);
+          p = p.parentElement;
+        }
+        put(actionGroup, 'background', 'rgba(0,0,0,0.45)', 'important');
+        put(actionGroup, 'backdrop-filter', 'blur(8px)', 'important');
+        put(actionGroup, '-webkit-backdrop-filter', 'blur(8px)', 'important');
+        put(actionGroup, 'border', '1px solid rgba(255,255,255,0.15)', 'important');
+        put(actionGroup, 'border-radius', '999px', 'important');
+        put(actionGroup, 'box-shadow', '0 4px 15px rgba(0,0,0,0.3)', 'important');
+        put(actionGroup, 'padding', '8px 18px', 'important');
+        put(actionGroup, 'margin-bottom', '10px', 'important');
+        track(actionGroup);
+      }
+
+      const btns = modal.querySelectorAll('[data-testid="app-bar-back"], [data-testid="app-bar-close"], [data-testid="SideSheet_CloseButton"], button');
+      btns.forEach(el => {
+        if (sidebar && sidebar.contains(el)) return;
+        if (el.closest('article')) return;
+        if (actionGroup && actionGroup.contains(el)) return;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0 || r.width > 90) return;
+        put(el, 'background-color', 'rgba(0,0,0,0.5)', 'important');
+        put(el, 'border-radius', '9999px', 'important');
+        put(el, 'z-index', '20000', 'important');
+        if (window.getComputedStyle(el).position === 'static') put(el, 'position', 'relative', 'important');
+        track(el);
+        let p = el.parentElement;
+        for (let i = 0; i < 2; i++) {
+          if (!p || !p.style || p === modal || p === layoutRow) break;
+          if (sidebar && p.parentElement === sidebar.parentElement) break;
+          put(p, 'z-index', '20000', 'important');
+          track(p);
+          p = p.parentElement;
+        }
+      });
+    }
+
+    function unclipParents(element) {
+      if (!element) return;
+      const modal = getModalContainer();
+      let parent = element.parentElement;
+      for (let i = 0; i < 8; i++) {
+        if (!parent || parent === modal || parent === document.body) break;
+        if (parent.style) {
+          const style = window.getComputedStyle(parent);
+          if (style.overflow !== 'visible') put(parent, 'overflow', 'visible', 'important');
+          if (style.maskType || style.webkitMask) { put(parent, 'mask', 'none'); put(parent, '-webkit-mask', 'none'); }
+        }
+        parent = parent.parentElement;
+      }
+    }
+
+    function hideSiblings(activeEl) {
+      const modal = getModalContainer();
+      if (!modal || !activeEl) return;
+      const sidebar = getSidebar(modal);
+      const actionGroup = getActionGroup(modal);
+      let path = [];
+      let current = activeEl;
+      while (current && current !== modal && current !== document.body) {
+        path.push(current);
+        current = current.parentElement;
+      }
+      const isZooming = (state.scale !== 1 || state.x !== 0 || state.y !== 0);
+      path.forEach(node => {
+        let parent = node.parentElement;
+        if (parent) {
+          Array.from(parent.children).forEach(sibling => {
+            if (sibling === node) return;
+            if (sidebar && (sibling === sidebar || sibling.contains(sidebar) || sidebar.contains(sibling))) return;
+            if (actionGroup && (sibling === actionGroup || sibling.contains(actionGroup))) return;
+            if (sibling.tagName === 'BUTTON' || sibling.querySelector('[data-testid="app-bar-back"], [data-testid="app-bar-close"], button[aria-label]')) return;
+            if (sibling.querySelector('img') || sibling.tagName === 'IMG' || sibling.querySelector('div[style*="background-image"]')) {
+              if (isZooming) {
+                sibling.dataset.fusionHidden = 'true';
+                put(sibling, 'opacity', '0', 'important');
+                put(sibling, 'visibility', 'hidden', 'important');
+                put(sibling, 'pointer-events', 'none', 'important');
+                track(sibling);
+              } else if (sibling.dataset.fusionHidden) {
+                restoreProp(sibling, 'opacity');
+                restoreProp(sibling, 'visibility');
+                restoreProp(sibling, 'pointer-events');
+                delete sibling.dataset.fusionHidden;
+              }
+            }
+          });
+        }
+      });
+    }
+
+    function updateTransform() {
+      if (!activeElement || !activeElement.isConnected) activeElement = findCenterElement();
+      if (!activeElement) return;
+      unclipParents(activeElement);
+      put(activeElement, 'transform', `translate(${state.x}px, ${state.y}px) rotate(${state.rotate}deg) scale(${state.scale})`);
+      put(activeElement, 'transition', state.isDragging ? 'none' : 'transform 0.1s linear');
+      put(activeElement, 'z-index', '1000');
+      track(activeElement);
+      hideSiblings(activeElement);
+      if (activeElement.tagName === 'DIV' && activeElement.style.backgroundImage) put(activeElement, 'background-size', 'contain');
+    }
+
+    function forceCleanup() {
+      restoreAllStyles();
+      touchedElements.forEach(el => { if (el && el.dataset) delete el.dataset.fusionHidden; });
+      touchedElements.clear();
+      state = { scale: 1, rotate: 0, x: 0, y: 0, isDragging: false, dragMoved: false, startX: 0, startY: 0 };
+    }
+
+    function reset() {
+      state = { scale: 1, rotate: 0, x: 0, y: 0, isDragging: false, dragMoved: false, startX: 0, startY: 0 };
+      if (activeElement) {
+        hideSiblings(activeElement);
+        restoreProp(activeElement, 'transform');
+        restoreProp(activeElement, 'z-index');
+        restoreProp(activeElement, 'transition');
+      }
+    }
+
+    window.addEventListener('wheel', (e) => {
+      if (!enabled) return;
+      if (!location.href.includes('/photo/')) return;
+      if (isInsideScrollable(e.target)) return;
+      const target = findCenterElement();
+      if (!target) return;
+      activeElement = target;
+      e.preventDefault(); e.stopImmediatePropagation();
+      const delta = e.deltaY > 0 ? -0.15 : 0.15;
+      state.scale += delta; if (state.scale < 0.1) state.scale = 0.1;
+      updateTransform();
+    }, { passive: false });
+
+    function initDragEvents() {
+      if (!activeElement || !activeElement.isConnected) activeElement = findCenterElement();
+      if (!activeElement || activeElement.dataset.dragBound) return;
+      activeElement.dataset.dragBound = 'true';
+      activeElement.style.cursor = 'grab';
+      activeElement.addEventListener('mousedown', (e) => {
+        if (!enabled) return;
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        state.isDragging = true;
+        state.dragMoved = false;
+        state.startX = e.clientX - state.x;
+        state.startY = e.clientY - state.y;
+      });
+    }
+
+    window.addEventListener('mousemove', (e) => {
+      if (!state.isDragging) return;
+      const nx = e.clientX - state.startX;
+      const ny = e.clientY - state.startY;
+      if (!state.dragMoved && Math.hypot(nx - state.x, ny - state.y) > 4) state.dragMoved = true;
+      state.x = nx;
+      state.y = ny;
+      updateTransform();
+    });
+    window.addEventListener('mouseup', () => {
+      if (state.isDragging && state.dragMoved) {
+        suppressNextClick = true;
+        setTimeout(() => { suppressNextClick = false; }, 80);
+      }
+      state.isDragging = false;
+    });
+    window.addEventListener('click', (e) => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    function createToolbar() {
+      const existing = document.getElementById('x-fusion-toolbar');
+      if (existing) { toolbar = existing; return; }
+      toolbar = document.createElement('div');
+      toolbar.id = 'x-fusion-toolbar';
+      toolbar.style.cssText = `position: fixed; transform: translateX(-50%); z-index: 2147483647; background: rgba(0, 0, 0, 0.45); padding: 8px 25px; border-radius: 50px; display: flex; gap: 25px; align-items: center; backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.15); opacity: 0; pointer-events: none; transition: opacity 0.2s;`;
+      const btns = [
+        { t: '⟲', f: () => { state.rotate -= 90; updateTransform(); } },
+        { t: '－', f: () => { state.scale -= 0.2; if (state.scale < 0.1) state.scale = 0.1; updateTransform(); } },
+        { t: 'RESET', f: reset, s: 'font-size: 11px; font-weight: bold;' },
+        { t: '＋', f: () => { state.scale += 0.2; updateTransform(); } },
+        { t: '⟳', f: () => { state.rotate += 90; updateTransform(); } }
+      ];
+      btns.forEach(b => {
+        const s = document.createElement('span');
+        s.innerHTML = b.t;
+        s.style.cssText = `color: rgba(255, 255, 255, 0.9); cursor: pointer; font-size: 22px; user-select: none; ${b.s || ''}`;
+        s.onclick = (e) => { e.stopPropagation(); b.f(); };
+        toolbar.appendChild(s);
+      });
+      document.body.appendChild(toolbar);
+    }
+
+    function teardown() {
+      active = false;
+      if (toolbar) { toolbar.style.opacity = '0'; toolbar.style.pointerEvents = 'none'; }
+      forceCleanup();
+      activeElement = null;
+    }
+
+    function loop() {
+      if (!enabled) {
+        if (active) teardown();
+        rafId = null;
+        return;
+      }
+
+      const isPhotoView = location.href.includes('/photo/');
+      if (!isPhotoView) {
+        if (active) teardown();
+        rafId = null;
+        return;
+      }
+
+      active = true;
+      if (location.href !== lastHref) {
+        forceCleanup();
+        activeElement = null;
+        lastHref = location.href;
+        elevateUI();
+        lastElevateTime = performance.now();
+      }
+
+      if (!toolbar) createToolbar();
+      toolbar.style.opacity = '1'; toolbar.style.pointerEvents = 'auto';
+      updateToolbarPosition();
+
+      const nowElevate = performance.now();
+      if (nowElevate - lastElevateTime > 200) {
+        elevateUI();
+        lastElevateTime = nowElevate;
+      }
+      const now = performance.now();
+      if (now - lastFindTime > 200) {
+        const currentImg = findCenterElement();
+        if (currentImg && currentImg !== activeElement) {
+          activeElement = currentImg;
+          initDragEvents();
+        }
+        lastFindTime = now;
+      }
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    function checkActive() {
+      if (!enabled) return;
+      if (location.href.includes('/photo/')) {
+        if (!rafId) loop();
+      } else if (active) {
+        teardown();
+      }
+    }
+
+    window.addEventListener('keydown', (e) => { if (enabled && e.key === 'Escape') reset(); });
+    window.addEventListener('xtk:route-change', checkActive);
+
+    function setEnabled(v) {
+      enabled = !!v;
+      localStorage.setItem(ENABLED_KEY, enabled ? '1' : '0');
+      if (enabled) {
+        checkActive();
+      } else {
+        teardown();
+      }
+    }
+
+    function start() {
+      if (started) return;
+      started = true;
+      checkActive();
+    }
+
+    return {
+      id: 'viewer',
+      name: L('看图增强', 'Image Viewer'),
+      subtitle: L('缩放 · 拖拽 · 旋转', 'Zoom · Drag · Rotate'),
+      icon: ICONS.viewer,
+      hasMenu: false,
+      isEnabled: () => enabled,
+      setEnabled,
+      start,
+      tick: checkActive
+    };
+  })();
+
+  /* =====================================================================
+   *  4. 模块 C：媒体压缩（矮媒体 / Compact Media）
+   * ===================================================================== */
+  const SM = (function () {
+    var BAKED = {
+      height: 180,
+      fitMode: true,
+      timeline: true,
+      comments: true,
+      noAutoplay: true,
+      detailFull: true,
+      cards: true,
+      hoverPreview: true,
+      enabled: IS_EXISTING_USER
+    };
+    var KEY = "x-short-media-v2";
+
+    function clampH(n) {
+      n = Number(n);
+      if (!isFinite(n)) return BAKED.height;
+      return Math.max(72, Math.min(420, Math.round(n)));
+    }
+
+    function load() {
+      var next = Object.assign({}, BAKED);
+      try {
+        var raw = localStorage.getItem(KEY);
+        if (!raw) return next;
+        var saved = JSON.parse(raw);
+        if (typeof saved.height !== "undefined") next.height = clampH(saved.height);
+        ["fitMode", "timeline", "comments", "noAutoplay", "detailFull", "cards", "hoverPreview", "enabled"].forEach(function (k) {
+          if (typeof saved[k] === "boolean") next[k] = saved[k];
+        });
+      } catch (e) {}
+      return next;
+    }
+
+    function save(st) {
+      try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {}
+    }
+
+    var state = load();
+    var styleEl = null;
+
+    var FLAG_NAMES = ["rweb_media_carousel_enabled"];
+    function disableCarouselFlag(st) {
+      if (!state.enabled) return st;
+      if (!st || typeof st !== "object") return st;
+      var fs = st.featureSwitch;
+      if (!fs) return st;
+      var configs = [fs.defaultConfig, fs.user && fs.user.config];
+      for (var i = 0; i < configs.length; i++) {
+        var cfg = configs[i];
+        if (!cfg) continue;
+        for (var j = 0; j < FLAG_NAMES.length; j++) {
+          var flag = cfg[FLAG_NAMES[j]];
+          if (flag && typeof flag === "object") flag.value = false;
+        }
+      }
+      return st;
+    }
+
+    try {
+      var rawInit = PW.__INITIAL_STATE__;
+      if (rawInit) disableCarouselFlag(rawInit);
+      Object.defineProperty(PW, "__INITIAL_STATE__", {
+        configurable: true,
+        enumerable: true,
+        get: function () { return rawInit; },
+        set: function (v) { rawInit = disableCarouselFlag(v); }
+      });
+    } catch (e) {}
+
+    function isGifVideo(video) {
+      if (!video) return false;
+      if (video.loop || video.hasAttribute("loop")) return true;
+      var host = video.closest && video.closest("[data-testid='videoPlayer'], [data-testid='videoComponent'], article");
+      if (host && host.querySelector("[aria-label*='GIF'], [data-testid*='gif']")) return true;
+      var wrap = video.parentElement && video.parentElement.parentElement;
+      if (wrap) {
+        var spans = wrap.querySelectorAll("span");
+        for (var i = 0; i < spans.length; i++) {
+          if ((spans[i].textContent || "").trim() === "GIF") return true;
+        }
+      }
+      return false;
+    }
+
+    var userPlayedHosts = new WeakSet();
+
+    function markUserInteraction(el) {
+      var host = el && el.closest && el.closest("[data-testid='videoPlayer'], [data-testid='videoComponent'], article, [role='dialog'], [aria-modal='true']");
+      if (host) {
+        userPlayedHosts.add(host);
+        var vids = host.querySelectorAll("video");
+        for (var i = 0; i < vids.length; i++) vids[i].__xsm_allowed = true;
+      }
+    }
+
+    document.addEventListener("click", function (e) { markUserInteraction(e.target); }, true);
+    document.addEventListener("pointerdown", function (e) { markUserInteraction(e.target); }, true);
+
+    var VideoProto = PW.HTMLVideoElement.prototype;
+    var origPlay = VideoProto.play;
+    VideoProto.play = function () {
+      if (state.enabled && state.noAutoplay) {
+        var isUserAction = navigator.userActivation && navigator.userActivation.isActive;
+        var isGif = isGifVideo(this);
+        var isFs = document.fullscreenElement || document.webkitFullscreenElement;
+        var host = this.closest && this.closest("[data-testid='videoPlayer'], [data-testid='videoComponent'], article, [role='dialog'], [aria-modal='true']");
+        var isHostAllowed = host && userPlayedHosts.has(host);
+        var isAlreadyPlaying = this.currentTime > 0.3;
+
+        if (isUserAction || isFs || isHostAllowed || isAlreadyPlaying) {
+          this.__xsm_allowed = true;
+          if (host) userPlayedHosts.add(host);
+          return origPlay.apply(this, arguments);
+        }
+
+        if (this.__xsm_allowed || isGif) {
+          return origPlay.apply(this, arguments);
+        }
+
+        return Promise.reject(new DOMException("Autoplay blocked", "NotAllowedError")).catch(function () {});
+      }
+      return origPlay.apply(this, arguments);
+    };
+
+    function syncFullscreenState() {
+      var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      var root = document.documentElement;
+      if (fsEl) {
+        root.classList.add("xsm-fullscreen-active");
+        var art = fsEl.closest("article:not(article article)") || fsEl.closest("article");
+        if (art) art.classList.add("xsm-fullscreen-host");
+        var host = fsEl.closest("[data-testid='videoPlayer'], [data-testid='videoComponent'], article, [role='dialog']") || fsEl;
+        userPlayedHosts.add(host);
+        var vids = fsEl.querySelectorAll("video");
+        for (var i = 0; i < vids.length; i++) vids[i].__xsm_allowed = true;
+      } else {
+        root.classList.remove("xsm-fullscreen-active");
+        var hosts = document.querySelectorAll(".xsm-fullscreen-host");
+        for (var j = 0; j < hosts.length; j++) hosts[j].classList.remove("xsm-fullscreen-host");
+      }
+    }
+    document.addEventListener("fullscreenchange", syncFullscreenState);
+    document.addEventListener("webkitfullscreenchange", syncFullscreenState);
+
+    function cssText() {
+      var h = state.height;
+      var ART = "html.xsm-on:not(.xsm-fullscreen-active) article:not(article article):not(.xsm-open):not(.xsm-skip):not(.xsm-fullscreen-host):not(:has(:fullscreen)):not(:has(:-webkit-full-screen))";
+      var ART_CARD = "html.xsm-on article:not(article article):not(.xsm-open):not(.xsm-skip)";
+
+      var photoImgCss = state.fitMode ? [
+        ART + " [data-testid='tweetPhoto'] img,",
+        ART + " a[href*='/photo/'] img {",
+        "  object-fit: contain !important;",
+        "  object-position: center !important;",
+        "  max-height: " + h + "px !important;",
+        "  width: 100% !important;",
+        "  height: auto !important;",
+        "}"
+      ].join("\n") : [
+        ART + " [data-testid='tweetPhoto'] img,",
+        ART + " a[href*='/photo/'] img {",
+        "  object-fit: cover !important;",
+        "  object-position: center !important;",
+        "  max-height: " + h + "px !important;",
+        "  height: " + h + "px !important;",
+        "  width: 100% !important;",
+        "}"
+      ].join("\n");
+
+      var card = state.cards ? [
+        ART_CARD + " [data-testid='card.wrapper'] {",
+        "  max-height: " + (h + 64) + "px !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART_CARD + " [data-testid='card.layoutLarge.media'],",
+        ART_CARD + " [data-testid='card.layoutSmall.media'] {",
+        "  max-height: " + h + "px !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART_CARD + " [data-testid='card.layoutLarge.media'] img,",
+        ART_CARD + " [data-testid='card.layoutSmall.media'] img {",
+        "  object-fit: " + (state.fitMode ? "contain" : "cover") + " !important;",
+        "  max-height: " + h + "px !important;",
+        "}",
+        ART_CARD + " a[href^='http']:has(img),",
+        ART_CARD + " a[href*='/article/']:has(img),",
+        ART_CARD + " a[href*='/i/article/']:has(img),",
+        ART_CARD + " a[href^='http'] div[style*='aspect-ratio'],",
+        ART_CARD + " a[href*='/article/'] div[style*='aspect-ratio'],",
+        ART_CARD + " [data-testid='article-cover-image'],",
+        ART_CARD + " [data-testid='articleCoverImage'] {",
+        "  max-height: " + h + "px !important;",
+        "  aspect-ratio: unset !important;",
+        "  padding-bottom: 0 !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART_CARD + " a[href^='http']:has(img) img,",
+        ART_CARD + " a[href*='/article/'] img,",
+        ART_CARD + " a[href*='/i/article/'] img,",
+        ART_CARD + " [data-testid='article-cover-image'] img,",
+        ART_CARD + " [data-testid='articleCoverImage'] img {",
+        "  max-height: " + h + "px !important;",
+        "  width: 100% !important;",
+        "  height: " + (state.fitMode ? "auto" : h + "px") + " !important;",
+        "  object-fit: " + (state.fitMode ? "contain" : "cover") + " !important;",
+        "}",
+        ART_CARD + " div[style*='--article-tone'] > div:has(img),",
+        ART_CARD + " div[style*='--article-tone'] > div:has(img) > div {",
+        "  aspect-ratio: unset !important;",
+        "  max-height: " + h + "px !important;",
+        "  height: " + h + "px !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART_CARD + " div[style*='--article-tone'] > div:has(img) img {",
+        "  max-height: " + h + "px !important;",
+        "  height: 100% !important;",
+        "  width: 100% !important;",
+        "  object-fit: " + (state.fitMode ? "contain" : "cover") + " !important;",
+        "  object-position: center !important;",
+        "}"
+      ].join("\n") : "";
+
+      return [
+        ":fullscreen, :-webkit-full-screen { overflow: visible !important; }",
+        ":fullscreen video, :-webkit-full-screen video { max-height: 100vh !important; height: 100% !important; width: 100% !important; object-fit: contain !important; }",
+        ":fullscreen [data-testid='videoPlayer'], :fullscreen [data-testid='videoComponent'], :-webkit-full-screen [data-testid='videoPlayer'], :-webkit-full-screen [data-testid='videoComponent'] { max-height: 100vh !important; height: 100% !important; width: 100% !important; }",
+        "html.xsm-on article.xsm-fullscreen-host, html.xsm-on article:has(:fullscreen), html.xsm-on article:has(:-webkit-full-screen) { max-height: none !important; overflow: visible !important; }",
+        "div#layers [data-testid='videoPlayer'], div#layers [data-testid='videoComponent'], div#layers video, [role='dialog'] [data-testid='videoPlayer'], [role='dialog'] [data-testid='videoComponent'], [role='dialog'] video, [aria-modal='true'] [data-testid='videoPlayer'], [aria-modal='true'] [data-testid='videoComponent'], [aria-modal='true'] video { max-height: none !important; }",
+        ART + " [data-testid='videoPlayer'],",
+        ART + " [data-testid='videoComponent'],",
+        ART + " [data-testid='videoPlayer'] > div,",
+        ART + " [data-testid='videoComponent'] > div,",
+        ART + " div[style*='aspect-ratio']:has(video),",
+        ART + " div:has(> video) {",
+        "  max-height: " + h + "px !important;",
+        "  height: " + h + "px !important;",
+        "  padding-bottom: 0 !important;",
+        "  aspect-ratio: unset !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART + " video {",
+        "  max-height: " + h + "px !important;",
+        "  height: 100% !important;",
+        "  width: 100% !important;",
+        "  object-fit: contain !important;",
+        "  object-position: center !important;",
+        "}",
+        ART + " div:has(> video) img {",
+        "  max-height: " + h + "px !important;",
+        "  height: 100% !important;",
+        "  width: 100% !important;",
+        "  object-fit: " + (state.fitMode ? "contain" : "cover") + " !important;",
+        "  object-position: center !important;",
+        "}",
+        ART + " div[style*='aspect-ratio']:has(a[href*='/photo/']),",
+        ART + " div:has(> a[href*='/photo/']),",
+        ART + " div:has(> div > a[href*='/photo/']),",
+        ART + " div:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article)):not(:has(a:not([href*='/photo/']))) {",
+        "  aspect-ratio: unset !important;",
+        "  max-height: " + h + "px !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART + " a[href*='/photo/'] {",
+        "  max-height: " + h + "px !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART + " div[style*='padding-bottom']:has([style*='--x-carousel-bleed-limit']),",
+        ART + " div[style*='padding-bottom']:has(video):not(:has([role='group'])):not(:has([lang])):not(:has(article)),",
+        ART + " div[style*='padding-bottom']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article)) {",
+        "  padding-bottom: 0 !important;",
+        "  height: " + h + "px !important;",
+        "  max-height: " + h + "px !important;",
+        "  overflow: hidden !important;",
+        "}",
+        ART + " div:has(> div[style*='--x-carousel-bleed-limit']),",
+        ART + " div[style*='--x-carousel-bleed-limit'],",
+        ART + " div[style*='--x-carousel-bleed-limit'] > div:has(video, a[href*='/photo/']),",
+        ART + " div[style*='--x-carousel-bleed-limit'] > div:has(video, a[href*='/photo/']) > div {",
+        "  height: " + h + "px !important;",
+        "  max-height: " + h + "px !important;",
+        "  overflow-y: hidden !important;",
+        "}",
+        ART + " div:has([data-testid='ScrollSnap-List']):not([data-testid='tweetPhoto']) { padding-bottom: 0 !important; }",
+        ART + " [data-testid='ScrollSnap-List'],",
+        ART + " [data-testid='ScrollSnap-List'] > [role='presentation'],",
+        ART + " [data-testid='ScrollSnap-List'] [data-testid='tweetPhoto'] { height: " + h + "px !important; max-height: " + h + "px !important; }",
+        ART + " [data-testid='tweetPhoto'] { max-height: " + h + "px !important; overflow: hidden !important; }",
+        photoImgCss,
+        card
+      ].join("\n");
+    }
+
+    function apply() {
+      var root = document.documentElement;
+      if (!root) return;
+      if (!styleEl || !styleEl.isConnected) {
+        styleEl = document.getElementById("x-short-media-style");
+        if (!styleEl) {
+          styleEl = document.createElement("style");
+          styleEl.id = "x-short-media-style";
+          (document.head || root).appendChild(styleEl);
+        }
+      }
+      styleEl.textContent = cssText();
+      root.classList.toggle("xsm-on", !!state.enabled);
+    }
+
+    function updateTweetStates() {
+      var isDetail = /\/status\/\d+/.test(location.pathname);
+      var m = location.pathname.match(/\/status\/(\d+)/);
+      var currentId = m ? m[1] : null;
+      var articles = document.querySelectorAll("main article:not(article article), article[data-testid='tweet']");
+
+      for (var i = 0; i < articles.length; i++) {
+        var art = articles[i];
+        if (!isDetail || !currentId) {
+          art.classList.toggle("xsm-skip", !state.timeline);
+          continue;
+        }
+
+        var isMain = false;
+        var selfLinks = art.querySelectorAll("a[href*='/status/" + currentId + "']");
+        for (var j = 0; j < selfLinks.length; j++) {
+          var lk = selfLinks[j];
+          if (lk.closest("article") !== art) continue;
+          var qt = lk.closest("[data-testid='quoteTweet']");
+          if (!qt) { isMain = true; break; }
+        }
+        if (!isMain && i === 0) {
+          var anyStatus = art.querySelector("a[href*='/status/']");
+          if (!anyStatus || anyStatus.getAttribute("href").indexOf(currentId) !== -1) isMain = true;
+        }
+
+        var skip = isMain ? state.detailFull : !state.comments;
+        art.classList.toggle("xsm-skip", skip);
+      }
+    }
+
+    function decorate() {
+      updateTweetStates();
+
+      if (state.enabled) {
+        var carousels = document.querySelectorAll("[data-testid='ScrollSnap-List']");
+        for (var c = 0; c < carousels.length; c++) {
+          var p = carousels[c].parentElement;
+          while (p && p.tagName === "DIV" && !p.getAttribute("data-testid")) {
+            if (p.style.paddingBottom && p.style.paddingBottom !== "0px") {
+              p.style.setProperty("padding-bottom", "0px", "important");
+              p.style.setProperty("height", state.height + "px", "important");
+            }
+            p = p.parentElement;
+          }
+        }
+      }
+
+      if (state.enabled && state.noAutoplay) {
+        var videos = document.querySelectorAll("video");
+        for (var v = 0; v < videos.length; v++) {
+          var vid = videos[v];
+          if (isGifVideo(vid) || vid.__xsm_allowed || vid.currentTime > 0.3) continue;
+          vid.autoplay = false;
+          vid.removeAttribute("autoplay");
+          var host = vid.closest("article, [role='dialog'], [aria-modal='true']");
+          if (!vid.paused && (!host || !userPlayedHosts.has(host))) {
+            try { vid.pause(); } catch (e) {}
+          }
+        }
+      }
+    }
+
+    var raf = 0;
+    function schedule() {
+      if (raf) return;
+      raf = requestAnimationFrame(function () {
+        raf = 0;
+        decorate();
+      });
+    }
+
+    var lastUrl = location.href;
+    function onNav() {
+      lastUrl = location.href;
+      apply();
+      schedule();
+    }
+    window.addEventListener('xtk:route-change', onNav);
+
+    var mo = new MutationObserver(schedule);
+    function arm() {
+      if (!document.body || mo.__xsm) return;
+      mo.__xsm = 1;
+      mo.observe(document.body, { childList: true, subtree: true });
+      schedule();
+    }
+
+    var previewBox = null, previewImg = null, hoverTimer = null, hoverTarget = null;
+
+    function hideHoverPreview() {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+      hoverTarget = null;
+      if (previewBox) previewBox.style.opacity = '0';
+    }
+
+    function showHoverPreview(img) {
+      if (!state.enabled || !state.hoverPreview || location.href.includes('/photo/')) return;
+      if (!img || !img.isConnected || !img.naturalWidth || !img.naturalHeight) return;
+      if (!previewBox) {
+        previewBox = document.createElement('div');
+        previewBox.id = 'xsm-hover-preview';
+        previewBox.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483645;pointer-events:none;border-radius:12px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.68);border:1px solid rgba(255,255,255,.18);background:#000;opacity:0;transition:opacity .14s ease;';
+        previewImg = document.createElement('img');
+        previewImg.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain;';
+        previewBox.appendChild(previewImg);
+        (document.body || document.documentElement).appendChild(previewBox);
+      }
+
+      var r = img.getBoundingClientRect();
+      var vw = document.documentElement.clientWidth || window.innerWidth;
+      var vh = window.innerHeight;
+      var nw = img.naturalWidth, nh = img.naturalHeight;
+      var maxW = Math.min(720, Math.round(vw * 0.56));
+      var maxH = Math.round(vh * 0.84);
+      var scale = Math.min(maxW / nw, maxH / nh, 1.4);
+      var pw = Math.round(nw * scale);
+      var ph = Math.round(nh * scale);
+
+      var mr = (document.querySelector('main') || img).getBoundingClientRect();
+      var left;
+      if (vw - mr.right >= pw + 28) left = mr.right + 16;
+      else if (mr.left >= pw + 28) left = mr.left - pw - 16;
+      else if (vw - r.right >= pw + 20) left = r.right + 14;
+      else if (r.left >= pw + 20) left = r.left - pw - 14;
+      else left = Math.max(12, Math.round((vw - pw) / 2));
+
+      var top = Math.max(12, Math.min(vh - ph - 12, Math.round(r.top + r.height / 2 - ph / 2)));
+
+      previewImg.src = img.currentSrc || img.src;
+      previewBox.style.width = pw + 'px';
+      previewBox.style.height = ph + 'px';
+      previewBox.style.left = left + 'px';
+      previewBox.style.top = top + 'px';
+      previewBox.style.opacity = '1';
+    }
+
+    document.addEventListener('pointerover', function (e) {
+      if (!state.enabled || !state.hoverPreview || location.href.includes('/photo/')) return;
+      var t = e.target;
+      if (!t || t.tagName !== 'IMG') return;
+      if (!t.matches("article:not(article article):not(.xsm-skip) a[href*='/photo/'] img, article:not(article article):not(.xsm-skip) a[href^='http'] img, article:not(article article):not(.xsm-skip) a[href*='/article/'] img, article:not(article article):not(.xsm-skip) div[style*='--article-tone'] img")) return;
+      if (t.closest("[role='dialog'], [aria-modal='true']")) return;
+      var r = t.getBoundingClientRect();
+      if (r.width < 40 || r.height < 36) return;
+      if (hoverTarget === t) return;
+      hideHoverPreview();
+      hoverTarget = t;
+      hoverTimer = setTimeout(function () { showHoverPreview(t); }, 240);
+    }, true);
+
+    document.addEventListener('pointerout', function (e) {
+      if (hoverTarget && e.target === hoverTarget) hideHoverPreview();
+    }, true);
+    window.addEventListener('scroll', hideHoverPreview, { passive: true });
+    document.addEventListener('pointerdown', hideHoverPreview, true);
+    window.addEventListener('xtk:route-change', hideHoverPreview);
+
+    function buildMenu(body) {
+      body.innerHTML = '';
+
+      buildSlider(body, {
+        label: L('媒体高度', 'Max height'), min: 72, max: 360, step: 4,
+        get: function () { return state.height; },
+        set: function (v) { state.height = clampH(v); save(state); apply(); },
+        format: function (v) { return v + 'px'; },
+        presets: [{ label: '120px', value: 120 }, { label: '180px', value: 180 }, { label: '240px', value: 240 }]
+      });
+
+      function commit() {
+        save(state);
+        apply();
+        schedule();
+      }
+
+      buildChipGroup(body, L('压矮范围', 'Apply to'), [
+        { label: L('时间线', 'Timeline'), checked: !!state.timeline, onChange: function (v) { state.timeline = v; commit(); } },
+        { label: L('详情页主帖', 'Main post'), checked: !state.detailFull, onChange: function (v) { state.detailFull = !v; commit(); } },
+        { label: L('评论区', 'Replies'), checked: !!state.comments, onChange: function (v) { state.comments = v; commit(); } },
+        { label: L('链接与文章卡片', 'Link & article cards'), checked: !!state.cards, onChange: function (v) { state.cards = v; commit(); } }
+      ]);
+      buildChipGroup(body, L('显示与行为', 'Display & playback'), [
+        { label: L('真实等比缩小', 'Fit without crop'), checked: !!state.fitMode, tip: L('完整显示整张图，不裁切', 'Show full image without cropping'), onChange: function (v) { state.fitMode = v; commit(); } },
+        { label: L('禁止自动播放', 'Disable autoplay'), checked: !!state.noAutoplay, tip: L('视频需手动点击才开始播放', 'Play videos only on click'), onChange: function (v) { state.noAutoplay = v; commit(); } },
+        { label: L('悬停预览大图', 'Hover preview'), checked: !!state.hoverPreview, tip: L('鼠标停在缩略图上时在侧边浮出原比例大图', 'Hover over shortened images to preview full size'), onChange: function (v) { state.hoverPreview = v; if (!v) hideHoverPreview(); commit(); } }
+      ]);
+    }
+
+    function setEnabled(v) {
+      state.enabled = !!v;
+      if (!state.enabled) hideHoverPreview();
+      save(state);
+      apply();
+      schedule();
+    }
+
+    apply();
+    if (document.body) arm();
+
+    return {
+      id: 'short',
+      name: L('媒体压缩', 'Compact Media'),
+      subtitle: L('压矮图片与视频', 'Shrink timeline media'),
+      icon: ICONS.short,
+      hasMenu: true,
+      isEnabled: () => !!state.enabled,
+      setEnabled,
+      buildMenu,
+      tick: function () {
+        if (location.href !== lastUrl) onNav();
+        if (document.body) arm();
+        if (state.enabled && (!styleEl || !styleEl.isConnected)) apply();
+      }
+    };
+  })();
+
+  /* =====================================================================
+   *  4b. 模块 D：极简模式（Minimal Mode）
+   * ===================================================================== */
+  const MN = (function () {
+    const KEY = 'x_minimal_settings_v1';
+    const ENABLED_KEY = 'x_minimal_enabled_v1';
+
+    const DEFAULTS = {
+      hideRightSidebar:      true,
+      iconOnlyNav:           true,
+      timelineWidth:         600,
+      hidePromotedPosts:     true,
+      hideTopicsSuggestions: true,
+      hideCalls:             true,
+      hideCreatorStudio:     true,
+      hidePremium:           true,
+      hideViewCount:         true,
+      hideGrok:              true,
+      compactSettings:       true,
+      chatNative:            true,
+    };
+
+    const SEARCH_NARROW = 92;
+    const SEARCH_WIDE = 370;
+
+    const savedEnabled = localStorage.getItem(ENABLED_KEY);
+    let enabled = savedEnabled !== null ? savedEnabled !== '0' : IS_EXISTING_USER;
+    let settings = Object.assign({}, DEFAULTS);
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        Object.assign(settings, saved);
+        if (saved.limitTimelineWidth === true && typeof saved.timelineWidth !== 'number') settings.timelineWidth = 800;
+      }
+    } catch (e) {}
+
+    (function normalizeTimelineWidth() {
+      const allowed = [600, 800, 1000];
+      const v = Number(settings.timelineWidth);
+      if (allowed.indexOf(v) !== -1) return;
+      if (!isFinite(v) || v <= 600) { settings.timelineWidth = 600; return; }
+      if (v <= 800) { settings.timelineWidth = 800; return; }
+      settings.timelineWidth = 1000;
+    })();
+
+    function saveSettings() {
+      try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) {}
+    }
+
+    const TAG_ROW = 'xtk-settings-row';
+    const TAG_LIST = 'xtk-settings-list';
+    const TAG_DETAIL = 'xtk-settings-detail';
+    let lastTagged = null;
+
+    function stripTagClasses(el) {
+      if (!el || !el.classList) return;
+      el.classList.remove(TAG_ROW, TAG_LIST, TAG_DETAIL);
+    }
+
+    function clearSettingsTags() {
+      const list = document.querySelectorAll('.' + TAG_ROW + ', .' + TAG_LIST + ', .' + TAG_DETAIL);
+      for (let i = 0; i < list.length; i++) stripTagClasses(list[i]);
+      if (lastTagged) {
+        stripTagClasses(lastTagged.row);
+        stripTagClasses(lastTagged.list);
+        stripTagClasses(lastTagged.detail);
+        lastTagged = null;
+      }
+    }
+
+    function findVisibleSettingsAnchor(main) {
+      const links = main.querySelectorAll('a[href^="/settings"]');
+      const n = Math.min(links.length, 40);
+      for (let i = 0; i < n; i++) {
+        const a = links[i];
+        if (!a.isConnected) continue;
+        const r = a.getBoundingClientRect();
+        if (r.width > 2 && r.height > 2) return a;
+      }
+      return null;
+    }
+
+    function findSettingsRow(main, anchor) {
+      const mainRect = main.getBoundingClientRect();
+      const mainW = mainRect.width || window.innerWidth;
+
+      let row = anchor.parentElement;
+      for (let depth = 0; row && row !== main && depth < 16; depth++, row = row.parentElement) {
+        const kids = row.children;
+        if (kids.length < 2 || kids.length > 4) continue;
+
+        const cs = window.getComputedStyle(row);
+        if (cs.display !== 'flex' || cs.flexDirection !== 'row') continue;
+
+        const rr = row.getBoundingClientRect();
+        if (rr.width < 720 || rr.height < 240) continue;
+        if (rr.width < mainW * 0.55) continue;
+
+        let first = null, second = null;
+        for (let i = 0; i < kids.length; i++) {
+          const rk = kids[i].getBoundingClientRect();
+          if (rk.width < 200 || rk.height < 120) continue;
+          if (!first) first = kids[i];
+          else { second = kids[i]; break; }
+        }
+        if (!first || !second) continue;
+
+        let list = null, detail = null;
+        if (first.contains(anchor)) { list = first; detail = second; }
+        else if (second.contains(anchor)) { list = second; detail = first; }
+        else continue;
+
+        if (list.querySelectorAll('a[href^="/settings"]').length < 3) continue;
+        if (Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) > 160) continue;
+
+        return { row: row, list: list, detail: detail };
+      }
+      return null;
+    }
+
+    function applySettingsTags(found) {
+      if (found.row.classList.contains(TAG_ROW) &&
+          found.list.classList.contains(TAG_LIST) &&
+          found.detail.classList.contains(TAG_DETAIL)) {
+        lastTagged = found;
+        return;
+      }
+      clearSettingsTags();
+      found.row.classList.add(TAG_ROW);
+      found.list.classList.add(TAG_LIST);
+      found.detail.classList.add(TAG_DETAIL);
+      lastTagged = found;
+    }
+
+    function tagSettingsLayout() {
+      const active = enabled && settings.compactSettings &&
+                     document.documentElement.classList.contains('xtk-settings-page');
+      if (!active) { clearSettingsTags(); return; }
+
+      const main = document.querySelector('main, main[role="main"]');
+      if (!main) return;
+
+      if (lastTagged && lastTagged.row && lastTagged.row.isConnected &&
+          lastTagged.list && lastTagged.list.isConnected &&
+          lastTagged.detail && lastTagged.detail.isConnected &&
+          lastTagged.row.classList.contains(TAG_ROW) &&
+          lastTagged.list.classList.contains(TAG_LIST) &&
+          lastTagged.detail.classList.contains(TAG_DETAIL)) {
+        const rr = lastTagged.row.getBoundingClientRect();
+        if (rr.width >= 400 && rr.height >= 200 &&
+            lastTagged.list.querySelector('a[href^="/settings"]')) {
+          return;
+        }
+      }
+
+      if (lastTagged && lastTagged.row && lastTagged.row.isConnected &&
+          lastTagged.row.classList.contains(TAG_ROW)) {
+        const row = lastTagged.row;
+        const kids = row.children;
+        if (kids.length >= 2) {
+          let listEl = null, detailEl = null;
+          for (let i = 0; i < kids.length; i++) {
+            const k = kids[i];
+            const rk = k.getBoundingClientRect();
+            if (rk.width <= 0 && rk.height <= 0) continue;
+            if (k.classList.contains(TAG_LIST)) listEl = k;
+            else if (k.classList.contains(TAG_DETAIL)) detailEl = k;
+            else if (k.querySelector('a[href^="/settings"]')) listEl = listEl || k;
+            else detailEl = detailEl || k;
+          }
+          if (listEl && detailEl && listEl !== detailEl) {
+            if (!listEl.classList.contains(TAG_LIST)) listEl.classList.add(TAG_LIST);
+            if (!detailEl.classList.contains(TAG_DETAIL)) detailEl.classList.add(TAG_DETAIL);
+            lastTagged = { row: row, list: listEl, detail: detailEl };
+            return;
+          }
+        }
+      }
+
+      const anchor = findVisibleSettingsAnchor(main);
+      if (!anchor) {
+        clearSettingsTags();
+        return;
+      }
+
+      const found = findSettingsRow(main, anchor);
+      if (found) applySettingsTags(found);
+    }
+
+    function isChatPage(path) {
+      if (path.indexOf('/messages') === 0) return true;
+      if (path.indexOf('/i/chat') === 0) return true;
+      const embed = document.querySelector('main [data-testid="xchatEmbedRoot"]');
+      if (!embed || embed.closest('#layers, [role="dialog"]')) return false;
+      const r = embed.getBoundingClientRect();
+      return r.width > 400 && r.height > 300;
+    }
+
+    function syncPageType() {
+      const path = window.location.pathname;
+      const isSettings = path.indexOf('/settings') === 0;
+      const isSettingsModal = isSettings && !!document.querySelector('[role="dialog"] a[href^="/settings"]');
+      const isChat = isChatPage(path) && !!settings.chatNative;
+      const isApp = isSettings && !isSettingsModal;
+      const isGrok = path.indexOf('/i/grok') === 0 || path.indexOf('/grok') === 0;
+      const root = document.documentElement;
+      root.classList.toggle('xtk-app-page', isApp);
+      root.classList.toggle('xtk-settings-page', isApp);
+      root.classList.toggle('xtk-grok-page', isGrok);
+      root.classList.toggle('xtk-chat-page', isChat);
+      tagSettingsLayout();
+    }
+    syncPageType();
+    window.addEventListener('xtk:route-change', syncPageType);
+    window.addEventListener('popstate', syncPageType);
+
+    let chatProbeMO = null;
+    function probeChatPage() {
+      if (document.documentElement.classList.contains('xtk-chat-page')) {
+        if (chatProbeMO) { chatProbeMO.disconnect(); chatProbeMO = null; }
+        return;
+      }
+      if (document.querySelector('[data-testid="xchatEmbedRoot"]')) {
+        syncPageType();
+        if (chatProbeMO) { chatProbeMO.disconnect(); chatProbeMO = null; }
+      }
+    }
+    if (document.body) {
+      chatProbeMO = new MutationObserver(probeChatPage);
+      chatProbeMO.observe(document.body, { childList: true, subtree: true });
+      probeChatPage();
+    }
+
+    const styleEl = document.createElement('style');
+    styleEl.id = 'xtk-minimal-styles';
+    (document.head || document.documentElement).appendChild(styleEl);
+
+    function buildCSS(s) {
+      const css = [];
+      const tw = s.timelineWidth || 600;
+      const gw = 900;
+      const lw = 320;
+
+      const LEFT_COL = 'div:has(> div > div > div > nav):not(:has(main)):not(:has(aside)):not(main):not(main *):not(header):not(header *):not(aside):not(aside *):not([role="dialog"]):not([role="dialog"] *)';
+      const LEFT_STICKY = 'div:has(> div > nav):not(:has(main)):not(:has(aside)):not(main):not(main *):not(header):not(header *):not(aside):not(aside *):not([role="dialog"]):not([role="dialog"] *)';
+      const TOP_ASIDE = 'aside:not(main *):not([data-testid="sidebarColumn"] *)';
+      const SB = '[data-testid="sidebarColumn"]:not(#layers *)';
+
+      if (s.iconOnlyNav) {
+        css.push(`
+          html:not(.xtk-chat-page) ${LEFT_STICKY} {
+            position: fixed !important;
+            left: 16px !important;
+            top: 0 !important; bottom: 0 !important;
+            width: 72px !important; min-width: 72px !important; max-width: 72px !important;
+            height: 100vh !important;
+            z-index: 40 !important;
+            display: flex !important; flex-direction: column !important; align-items: center !important;
+            overflow-x: clip !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_COL} {
+            width: 0 !important; min-width: 0 !important; max-width: 0 !important;
+            flex: 0 0 0 !important;
+            overflow: visible !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} > div {
+            width: 72px !important;
+            align-items: center !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} > div:first-child {
+            justify-content: center !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} > div:first-child a[href="/home"] {
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} nav {
+            width: 72px !important; min-width: 72px !important; max-width: 72px !important;
+            display: flex !important; flex-direction: column !important; align-items: center !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} nav a,
+          html:not(.xtk-chat-page) ${LEFT_STICKY} nav button {
+            width: 48px !important; min-width: 48px !important; max-width: 48px !important;
+            height: 48px !important; padding: 0 !important;
+            justify-content: center !important; border-radius: 50% !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} nav a > span,
+          html:not(.xtk-chat-page) ${LEFT_STICKY} nav button > span {
+            justify-content: center !important; width: 48px !important; padding: 0 !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} nav a > span > span:nth-child(2),
+          html:not(.xtk-chat-page) ${LEFT_STICKY} nav button > span > span:nth-child(2) {
+            display: none !important;
+          }
+          #sidebar-compose-post,
+          html:not(.xtk-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] {
+            width: 50px !important; min-width: 50px !important; max-width: 50px !important;
+            height: 50px !important; min-height: 50px !important; padding: 0 !important; border-radius: 50% !important;
+            background: transparent !important; background-color: transparent !important;
+            border: 0 !important; box-shadow: none !important;
+            color: #e7e9ea !important;
+            display: grid !important; place-items: center !important;
+            margin: 8px auto 0 !important;
+          }
+          #sidebar-compose-post:hover,
+          html:not(.xtk-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:hover {
+            background-color: rgba(231, 233, 234, 0.1) !important;
+          }
+          html:has(#xtk-root[data-theme="light"]) #sidebar-compose-post,
+          html:not(.xtk-chat-page):has(#xtk-root[data-theme="light"]) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] {
+            color: #0f1419 !important;
+          }
+          html:has(#xtk-root[data-theme="light"]) #sidebar-compose-post:hover,
+          html:not(.xtk-chat-page):has(#xtk-root[data-theme="light"]) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:hover {
+            background-color: rgba(15, 20, 25, 0.1) !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] svg {
+            color: currentColor !important; fill: currentColor !important;
+          }
+          #sidebar-compose-post > span:first-child {
+            display: flex !important;
+            opacity: 1 !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 24px !important;
+            height: 24px !important;
+          }
+          #sidebar-compose-post > span:nth-child(2),
+          html:not(.xtk-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:not(:has(svg)) > div {
+            display: none !important;
+          }
+          #sidebar-compose-post:not(:has(svg))::before,
+          html:not(.xtk-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:not(:has(svg))::before {
+            content: ''; display: block; width: 22px; height: 22px; background-color: currentColor;
+            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7'/%3E%3Cpath d='M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z'/%3E%3C/svg%3E") center / contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7'/%3E%3Cpath d='M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z'/%3E%3C/svg%3E") center / contain no-repeat;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} button:has(img) {
+            width: 56px !important; min-width: 56px !important; max-width: 56px !important;
+            height: 56px !important; padding: 0 !important;
+            justify-content: center !important; border-radius: 50% !important;
+            margin: 0 auto !important;
+          }
+          html:not(.xtk-chat-page) ${LEFT_STICKY} button:has(img) > span:nth-child(2) {
+            display: none !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] {
+            width: 0 !important; min-width: 0 !important; max-width: 0 !important;
+            flex: 0 0 0 !important;
+            overflow: visible !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] > div {
+            width: 0 !important; min-width: 0 !important;
+            margin: 0 !important; padding: 0 !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] > div > div {
+            position: fixed !important;
+            left: 16px !important; right: auto !important;
+            top: 0 !important; bottom: 0 !important;
+            width: 72px !important; min-width: 72px !important; max-width: 72px !important;
+            height: 100vh !important;
+            z-index: 40 !important;
+            overflow: visible !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] > div > div > div {
+            width: 72px !important; min-width: 72px !important; max-width: 72px !important;
+            padding-left: 0 !important; padding-right: 0 !important;
+            align-items: center !important;
+            overflow-x: clip !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] > div > div > div > div {
+            width: 72px !important;
+            align-items: center !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] nav[role="navigation"] {
+            width: 72px !important; min-width: 72px !important; max-width: 72px !important;
+            align-items: center !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] nav[role="navigation"] > a,
+          html:not(.xtk-chat-page) header[role="banner"] nav[role="navigation"] > button {
+            width: auto !important;
+            align-items: center !important;
+            justify-content: center !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] nav[role="navigation"] > a > div > div:nth-child(2),
+          html:not(.xtk-chat-page) header[role="banner"] nav[role="navigation"] > button > div > div:nth-child(2) {
+            display: none !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] div:has(> [data-testid="SideNav_NewTweet_Button"]) {
+            width: auto !important;
+            align-items: center !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"] {
+            width: 56px !important; min-width: 56px !important; max-width: 56px !important;
+            height: 56px !important; padding: 0 !important;
+            justify-content: center !important; align-items: center !important;
+            border-radius: 50% !important;
+            margin: 0 auto !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"] > div:nth-child(n+2) {
+            display: none !important;
+          }
+        `);
+      } else {
+        // Prevent classic header's flex-grow:1 from shoving main off-center (including settings page)
+        css.push(`
+          html:not(.xtk-chat-page) header[role="banner"] {
+            flex: 0 0 auto !important;
+          }
+          html:not(.xtk-chat-page) header[role="banner"] > div {
+            margin-left: 0 !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-chat-page) div:has(> header[role="banner"]):has(> main) {
+            justify-content: center !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-grok-page):not(.xtk-chat-page) header[role="banner"] + main {
+            margin: 0 !important;
+          }
+        `);
+      }
+
+      const leftReserve = s.iconOnlyNav ? 190 : 310;
+      const mainWidthExpr = s.hideRightSidebar
+        ? `min(${tw}px, calc(100vw - ${leftReserve}px))`
+        : `min(${tw}px, calc(100vw - ${leftReserve + 260}px))`;
+      const classicMainWithSidebarExpr = `min(calc(${tw}px + 374px), calc(100vw - ${leftReserve}px))`;
+
+      css.push(`
+        html:not(.xtk-app-page):not(.xtk-chat-page) body > div:has(main) {
+          max-width: none !important;
+          width: 100% !important;
+        }
+        html:not(.xtk-app-page):not(.xtk-chat-page) body > div:has(main) > div {
+          width: 100% !important;
+          justify-content: center !important;
+        }
+        html:not(.xtk-app-page):not(.xtk-grok-page):not(.xtk-chat-page) main {
+          width: ${mainWidthExpr} !important;
+          max-width: ${mainWidthExpr} !important;
+          flex: 0 1 auto !important;
+          margin: 0 auto !important;
+        }
+        ${!s.hideRightSidebar ? `
+        html:not(.xtk-app-page):not(.xtk-grok-page):not(.xtk-chat-page) main:has(${SB}) {
+          width: ${classicMainWithSidebarExpr} !important;
+          max-width: ${classicMainWithSidebarExpr} !important;
+        }
+        html:not(.xtk-app-page):not(.xtk-grok-page):not(.xtk-chat-page) main:has(${SB}) [data-testid="primaryColumn"] {
+          width: min(${tw}px, calc(100% - 374px)) !important;
+          max-width: min(${tw}px, calc(100% - 374px)) !important;
+        }
+        html:not(.xtk-app-page):not(.xtk-grok-page):not(.xtk-chat-page) main:has(${SB}) ${SB} {
+          margin-left: 24px !important;
+          margin-right: 0 !important;
+        }
+        ` : `
+        html:not(.xtk-app-page):not(.xtk-grok-page):not(.xtk-chat-page) main [data-testid="primaryColumn"] {
+          width: 100% !important;
+          max-width: 100% !important;
+        }
+        `}
+        html:not(.xtk-app-page):not(.xtk-grok-page):not(.xtk-chat-page) main [data-testid="primaryColumn"] > div > div:has(section) {
+          width: 100% !important;
+          max-width: 100% !important;
+        }
+        html.xtk-grok-page:not(.xtk-app-page) main {
+          width: min(${gw}px, calc(100vw - 190px)) !important;
+          max-width: min(${gw}px, calc(100vw - 190px)) !important;
+          flex: 0 1 auto !important;
+          margin: 0 auto !important;
+        }
+        html:not(.xtk-app-page):not(.xtk-chat-page) main > div,
+        html:not(.xtk-app-page):not(.xtk-chat-page) main > div > div,
+        html:not(.xtk-app-page):not(.xtk-chat-page) main > div > div > div:has(> [data-testid="primaryColumn"]),
+        html:not(.xtk-app-page):not(.xtk-chat-page) main section > div:has(ul),
+        html:not(.xtk-app-page):not(.xtk-chat-page) main section > div:has(ul) > div:has(ul),
+        html:not(.xtk-app-page):not(.xtk-chat-page) main section > div:has(ul) > div:has(ul) > div:has(ul),
+        html:not(.xtk-app-page):not(.xtk-chat-page) main div:has(> ul) {
+          width: 100% !important;
+          max-width: 100% !important;
+        }
+        html:not(.xtk-app-page):not(.xtk-chat-page) main > div > div,
+        html:not(.xtk-app-page):not(.xtk-chat-page) main section,
+        html:not(.xtk-app-page):not(.xtk-chat-page) main header,
+        html:not(.xtk-app-page):not(.xtk-chat-page) main ul,
+        html:not(.xtk-app-page):not(.xtk-chat-page) main li,
+        html:not(.xtk-app-page):not(.xtk-chat-page) main article {
+          max-width: 100% !important;
+        }
+      `);
+
+      if (s.hideRightSidebar) {
+        css.push(`
+          html:not(.xtk-app-page):not(.xtk-chat-page) div:has(> main) {
+            display: flex !important;
+            justify-content: center !important;
+            width: 100% !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} section,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} nav,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} > div > div:not(:has(form[role="search"], [role="listbox"])),
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB}:not(:has(form[role="search"])),
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} section:not(:has(form[role="search"], [role="listbox"])),
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} aside,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} nav,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} :is(div, section, aside, nav):has(form[role="search"]):not(form[role="search"]):not(form[role="search"] *) > *:not(:has(form[role="search"], [role="listbox"])):not(form[role="search"]):not([role="listbox"]) {
+            display: none !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE},
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB}:has(form[role="search"]) {
+            display: block !important;
+            position: fixed !important;
+            right: 20px !important; left: auto !important; top: 9px !important;
+            width: ${SEARCH_NARROW}px !important; min-width: 0 !important; max-width: none !important;
+            height: 40px !important; min-height: 40px !important;
+            margin: 0 !important; padding: 0 !important;
+            overflow: visible !important; pointer-events: none !important; z-index: 40 !important;
+            background: transparent !important; border: none !important; box-shadow: none !important;
+            transition: width 0.22s cubic-bezier(.2, .8, .2, 1) 0.12s !important;
+          }
+          html:has([role="dialog"][aria-modal="true"]) ${TOP_ASIDE},
+          html:has([role="dialog"][aria-modal="true"]) ${SB},
+          html:has([role="dialog"] a[href^="/settings"]) ${TOP_ASIDE} {
+            opacity: 0 !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE}:focus-within,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE}:has(form[role="search"] input:not(:placeholder-shown)),
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB}:has(form[role="search"]):focus-within,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB}:has(form[role="search"] input:not(:placeholder-shown)) {
+            width: ${SEARCH_WIDE}px !important;
+            transition-delay: 0s !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} > div,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} > div > div:has(form[role="search"]),
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} div:has(form[role="search"]),
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} form[role="search"],
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} div:has(form[role="search"]),
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} form[role="search"] {
+            display: block !important;
+            width: 100% !important; min-width: 0 !important; max-width: 100% !important;
+            height: auto !important; min-height: 38px !important;
+            margin: 0 !important; padding: 0 !important;
+            position: relative !important; top: auto !important; bottom: auto !important; left: auto !important; right: auto !important;
+            transform: none !important; box-sizing: border-box !important;
+            visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} form[role="search"] *,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} form[role="search"] * {
+            min-width: 0 !important; max-width: 100% !important;
+          }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} form[role="search"],
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} form[role="search"] { height: 38px !important; }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} form[role="search"] input,
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} form[role="search"] input { font-size: 13px !important; }
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${TOP_ASIDE} [role="listbox"],
+          html:not(.xtk-app-page):not(.xtk-chat-page) ${SB} [role="listbox"] { pointer-events: auto !important; }
+        `);
+      }
+
+      css.push(`
+        html.xtk-app-page div:has(> main) {
+          ${s.iconOnlyNav ? 'margin-left: 96px !important; width: calc(100% - 96px) !important;' : 'width: 100% !important;'}
+          max-width: none !important;
+          display: flex !important;
+          justify-content: flex-start !important;
+        }
+        html.xtk-app-page main {
+          margin: 0 !important;
+          width: 100% !important;
+          max-width: none !important;
+          flex: 1 1 auto !important;
+        }
+      `);
+
+      if (s.compactSettings) {
+        const dw = 640;
+        css.push(`
+          html.xtk-settings-page .xtk-settings-row {
+            justify-content: center !important;
+            gap: 0 !important;
+            column-gap: 0 !important;
+          }
+          html.xtk-settings-page .xtk-settings-list {
+            flex: 0 0 ${lw}px !important;
+            width: ${lw}px !important;
+            min-width: ${lw}px !important;
+            max-width: ${lw}px !important;
+            margin: 0 !important;
+            border-right: 1px solid rgba(113, 118, 123, .45) !important;
+          }
+          html.xtk-settings-page .xtk-settings-list > div,
+          html.xtk-settings-page .xtk-settings-list section {
+            max-width: 100% !important;
+          }
+          html.xtk-settings-page .xtk-settings-detail {
+            flex: 0 1 ${dw}px !important;
+            width: ${dw}px !important;
+            min-width: 0 !important;
+            max-width: ${dw}px !important;
+            margin: 0 !important;
+          }
+          html.xtk-settings-page .xtk-settings-row > * { min-width: 240px !important; }
+          html.xtk-settings-page .xtk-settings-row > .xtk-settings-detail { min-width: 0 !important; }
+        `);
+      }
+
+      css.push(`
+        article div[role="group"] {
+          max-width: 100% !important; width: 100% !important; justify-content: space-between !important;
+        }
+        article div[role="group"] > div { max-width: none !important; }
+      `);
+
+      if (s.hideTopicsSuggestions) {
+        css.push(`
+          [data-testid="TopicsModule"] { display: none !important; }
+          html:not(.xtk-chat-page) [data-testid="sidebarColumn"]:not(#layers *) article:has([data-testid="UserCell"]),
+          html:not(.xtk-chat-page) [data-testid="primaryColumn"]:not(#layers *) article:has([data-testid="UserCell"]):not(:has([data-testid="tweetText"])):not(:has(time)) {
+            display: none !important;
+          }
+        `);
+      }
+
+      if (s.hideViewCount) {
+        css.push(`
+          [role="group"]:not(:has([role="dialog"], [aria-modal="true"])) > div:has(a[href*="/analytics"]),
+          a[href*="/analytics"] {
+            display: none !important;
+          }
+        `);
+      }
+
+      if (s.hideGrok) {
+        css.push(`
+          a[href="/i/grok"],
+          [data-testid="GrokDrawer"],
+          [aria-label="Grok"],
+          button[aria-label*="Grok"],
+          div:has(> button[aria-label*="Grok"]):not(:has(nav)):not(:has(main)) {
+            display: none !important;
+          }
+        `);
+      }
+
+      if (s.hidePremium) {
+        css.push(`
+          nav a[href*="premium_sign_up"],
+          nav a[href^="/i/premium"],
+          nav a[href^="/premium"] {
+            display: none !important;
+          }
+        `);
+      }
+      if (s.hideCalls) {
+        css.push(`nav a[href^="/i/call"] { display: none !important; }`);
+      }
+      if (s.hideCreatorStudio) {
+        css.push(`nav a[href*="/creators"] { display: none !important; }`);
+      }
+
+      return css.join('\n');
+    }
+
+    function applyCSS() {
+      styleEl.textContent = enabled ? buildCSS(settings) : '';
+    }
+
+    function hideEl(el, tag) {
+      if (el.parentElement && el.parentElement.tagName === 'LI') {
+        el.style.setProperty('display', 'block', 'important');
+        el.style.setProperty('height', '1px', 'important');
+        el.style.setProperty('min-height', '0', 'important');
+        el.style.setProperty('max-height', '1px', 'important');
+        el.style.setProperty('margin', '0', 'important');
+        el.style.setProperty('padding', '0', 'important');
+        el.style.setProperty('border', '0', 'important');
+        el.style.setProperty('overflow', 'hidden', 'important');
+        el.style.setProperty('opacity', '0', 'important');
+        el.style.setProperty('pointer-events', 'none', 'important');
+        el.dataset.piliVirt = '1';
+      } else {
+        el.style.setProperty('display', 'none', 'important');
+      }
+      el.dataset.piliHidden = tag;
+    }
+    function restoreHidden(tag) {
+      document.querySelectorAll('[data-pili-hidden="' + tag + '"]').forEach(el => {
+        if (el.dataset.piliVirt) {
+          ['display', 'height', 'min-height', 'max-height', 'margin', 'padding', 'border', 'overflow', 'opacity', 'pointer-events'].forEach(p => el.style.removeProperty(p));
+          delete el.dataset.piliVirt;
+        } else {
+          el.style.removeProperty('display');
+        }
+        delete el.dataset.piliHidden;
+      });
+    }
+
+    const AD_LABELS = new Set(['广告', '廣告', '推广', '推廣', '广告推广', 'Ad', 'Promoted', 'Sponsored', '広告', 'プロモーション', '광고']);
+    const AD_PHRASE_RE = /^(来自\s+\S+\s*的?(?:广告|推广)|來自\s+\S+\s*的?(?:廣告|推廣)|(?:Ad|Promoted|Sponsored)\s+(?:by|from|·)\s+\S+|From\s+\S+\s+·?\s*(?:Ad|Promoted|Sponsored))/i;
+
+    function isPromoted(article) {
+      const paidLinks = article.querySelectorAll('a[href*="twclid="], a[href*="utm_medium=paid"]');
+      for (let i = 0; i < paidLinks.length; i++) {
+        const a = paidLinks[i];
+        if (a.closest('article') !== article) continue;
+        if (a.closest('div[dir="auto"]:not(a *)')) continue;
+        return true;
+      }
+
+      const nodes = article.querySelectorAll('span, a, div');
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (el.childElementCount) continue;
+        if (el.closest('article') !== article) continue;
+        if (el.closest('div[dir="auto"]:not(a *), [role="group"]')) continue;
+        const txt = (el.textContent || '').trim();
+        if (!txt) continue;
+        if (AD_LABELS.has(txt) || AD_PHRASE_RE.test(txt)) return true;
+      }
+      return false;
+    }
+
+    function getAdTarget(article) {
+      const li = article.closest('li');
+      if (li && li.firstElementChild && li.firstElementChild.contains(article)) return li.firstElementChild;
+      return li || article;
+    }
+
+    function removePromoted() {
+      document.querySelectorAll('article:not(article article)').forEach(el => {
+        if (isPromoted(el)) hideEl(getAdTarget(el), 'promoted');
+      });
+    }
+
+    const TOPIC_HEADING_RE = /^(推荐关注|推薦關注|Who to follow|Topics to follow|相关话题|你可能喜欢)$/i;
+    function removeTopics() {
+      document.querySelectorAll('[data-testid="TopicsModule"]').forEach(el => {
+        const wrap = el.closest('article') || el.parentElement;
+        if (wrap) hideEl(wrap, 'topics');
+      });
+      document.querySelectorAll('main ul > li').forEach(li => {
+        if (li.querySelector('article')) return;
+        const h = li.querySelector('h1, h2, h3, [role="heading"], span');
+        if (h && TOPIC_HEADING_RE.test((h.textContent || '').trim())) {
+          hideEl(li.firstElementChild || li, 'topics');
+        }
+      });
+    }
+
+    const NAV_RULES = {
+      hideCalls:         { tag: 'nav-calls',   label: /呼叫|通话|通話|\bcalls?\b/i, href: /^\/i\/calls?/i },
+      hideCreatorStudio: { tag: 'nav-creator', label: /创作者|創作者|creator/i,      href: /^\/i\/(jf\/)?creators?/i },
+      hidePremium:       { tag: 'nav-premium', label: /premium/i,                   href: /premium_sign_up|^\/i\/premium|^\/premium/i },
+    };
+    function runNavHides() {
+      const links = document.querySelectorAll('nav a, header[role="banner"] a');
+      Object.keys(NAV_RULES).forEach(key => {
+        const r = NAV_RULES[key];
+        if (!enabled || !settings[key]) { restoreHidden(r.tag); return; }
+        links.forEach(a => {
+          const label = (a.getAttribute('aria-label') || a.textContent || '').trim();
+          const href = a.getAttribute('href') || '';
+          if (r.label.test(label) || r.href.test(href)) hideEl(a, r.tag);
+        });
+      });
+    }
+
+    function runHides() {
+      if (!enabled) return;
+      if (settings.hidePromotedPosts) removePromoted();
+      if (settings.hideTopicsSuggestions) removeTopics();
+      runNavHides();
+    }
+
+    let scheduled = false;
+    const observer = new MutationObserver(() => {
+      if (!enabled || scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => { scheduled = false; syncPageType(); runHides(); tagSettingsLayout(); });
+    });
+
+    function onSetting(key, v) {
+      settings[key] = v;
+      saveSettings();
+      applyCSS();
+      syncPageType();
+      if (key === 'hidePromotedPosts') v ? removePromoted() : restoreHidden('promoted');
+      if (key === 'hideTopicsSuggestions') v ? removeTopics() : restoreHidden('topics');
+      if (NAV_RULES[key]) runNavHides();
+      if (key === 'compactSettings') {
+        if (v) tagSettingsLayout(); else clearSettingsTags();
+      }
+    }
+    function chip(label, key, tip) {
+      return { label: label, checked: !!settings[key], tip: tip, onChange: v => onSetting(key, v) };
+    }
+
+    function buildMenu(body) {
+      body.innerHTML = '';
+      buildChipGroup(body, L('布局', 'Layout'), [
+        chip(L('导航纯图标', 'Icon-only nav'), 'iconOnlyNav', L('左侧栏只留图标，账号只留头像，发帖只留图标', 'Collapse left sidebar to icons only')),
+        chip(L('精简右侧栏', 'Collapse sidebar'), 'hideRightSidebar', L('只保留右上角搜索框，点击后展开', 'Hide right sidebar, keep compact search')),
+      ]);
+      buildChipGroup(body, L('时间线宽度', 'Feed width'), [600, 800, 1000].map(function (w) {
+        return {
+          label: w + 'px',
+          checked: (settings.timelineWidth || 600) === w,
+          onChange: function () {
+            settings.timelineWidth = w;
+            saveSettings();
+            applyCSS();
+            var btns = body.querySelectorAll('.xtk-tog');
+            for (var i = 0; i < btns.length; i++) {
+              var txt = btns[i].textContent;
+              if (txt === '600px' || txt === '800px' || txt === '1000px') {
+                var active = txt === (w + 'px');
+                btns[i].classList.toggle('on', active);
+                btns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+              }
+            }
+          }
+        };
+      }));
+      buildChipGroup(body, L('私信', 'Messages'), [
+        chip(L('保持原生双栏', 'Native layout'), 'chatNative', L('聊天/私信页不套用时间线宽度，保持双栏', 'Keep native split view on chat page')),
+      ]);
+      buildChipGroup(body, L('隐藏内容', 'Hide clutter'), [
+        chip(L('广告推帖', 'Promoted'), 'hidePromotedPosts'),
+        chip(L('话题与关注推荐', 'Who to follow'), 'hideTopicsSuggestions'),
+        chip(L('浏览量', 'View counts'), 'hideViewCount'),
+        chip('Grok', 'hideGrok'),
+      ]);
+      buildChipGroup(body, L('隐藏导航项', 'Hide nav items'), [
+        chip(L('呼叫', 'Calls'), 'hideCalls'),
+        chip(L('创作者工作室', 'Creator Studio'), 'hideCreatorStudio'),
+        chip('Premium', 'hidePremium'),
+      ]);
+      buildChipGroup(body, L('设置页', 'Settings'), [
+        chip(L('紧凑双栏', 'Compact layout'), 'compactSettings', L('设置页改为窄列表+紧贴详情，消除中间空白', 'Compact two-column settings layout')),
+      ]);
+    }
+
+    function setEnabled(v) {
+      enabled = !!v;
+      localStorage.setItem(ENABLED_KEY, enabled ? '1' : '0');
+      applyCSS();
+      if (enabled) {
+        runHides();
+        tagSettingsLayout();
+      } else {
+        restoreHidden('promoted');
+        restoreHidden('topics');
+        runNavHides();
+        clearSettingsTags();
+      }
+    }
+
+    function init() {
+      observer.observe(document.body, { childList: true, subtree: true });
+      runHides();
+      tagSettingsLayout();
+    }
+
+    applyCSS();
+
+    return {
+      id: 'minimal',
+      name: L('极简模式', 'Minimal Mode'),
+      subtitle: L('精简界面 · 隐藏干扰', 'Clean UI · Hide clutter'),
+      icon: ICONS.minimal,
+      hasMenu: true,
+      isEnabled: () => enabled,
+      setEnabled,
+      buildMenu,
+      init,
+      tick: syncPageType,
+      getTimelineWidth: () => settings.timelineWidth || 600
+    };
+  })();
+
+/* =====================================================================
+   *  5. 外壳：公用 X 图标 + 向下展开的子工具 + 回到顶部按钮
+   * ===================================================================== */
+  const MODS = [XB, VW, SM, MN];
+  const HUB_KEY = 'x_toolkit_hub_v1';
+  const HUB_W = 40;
+  const PANEL_W = 312;
+  let hub = { left: null, top: null, expanded: false, menu: null, dockRight: true };
+  const panels = {};
+  const subBtns = {};
+  let topBtnEl = null;
+
+  function loadHub() {
+    try {
+      const raw = localStorage.getItem(HUB_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (typeof p.left === 'number') hub.left = p.left;
+      if (typeof p.top === 'number') hub.top = p.top;
+      if (typeof p.expanded === 'boolean') hub.expanded = p.expanded;
+      if (typeof p.menu === 'string') hub.menu = p.menu;
+      if (typeof p.dockRight === 'boolean') hub.dockRight = p.dockRight;
+    } catch (e) {}
+  }
+
+  function saveHub() {
+    try { localStorage.setItem(HUB_KEY, JSON.stringify(hub)); } catch (e) {}
+  }
+
+  const CSS = `
+#xtk-root{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483646;pointer-events:none;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased;
+  --xtk-primary:#1d9bf0;--xtk-primary-soft:rgba(29,155,240,.16);--xtk-primary-glow:rgba(29,155,240,.42);
+  --xtk-danger:#f4212e;--xtk-regex:#8a2be2;
+  --xtk-hub-bg:rgba(10,10,10,.82);--xtk-panel:#000;--xtk-inner:#16181c;--xtk-border:#2f3336;
+  --xtk-text:#e7e9ea;--xtk-sub:#71767b;--xtk-hover:rgba(255,255,255,.09);--xtk-track:rgba(255,255,255,.2);
+  --xtk-shadow:0 8px 28px rgba(255,255,255,.06),0 2px 10px rgba(0,0,0,.6);color:var(--xtk-text);}
+#xtk-root[data-theme="dim"]{--xtk-hub-bg:rgba(21,32,43,.86);--xtk-panel:#15202b;--xtk-inner:#1e2732;--xtk-border:#38444d;
+  --xtk-text:#f7f9f9;--xtk-sub:#8b98a5;--xtk-hover:rgba(255,255,255,.09);--xtk-track:rgba(255,255,255,.22);
+  --xtk-shadow:0 8px 28px rgba(0,0,0,.45);}
+#xtk-root[data-theme="light"]{--xtk-hub-bg:rgba(255,255,255,.9);--xtk-panel:#fff;--xtk-inner:#f7f9f9;--xtk-border:#dde4e8;
+  --xtk-text:#0f1419;--xtk-sub:#536471;--xtk-hover:rgba(15,20,25,.07);--xtk-track:rgba(15,20,25,.2);
+  --xtk-shadow:0 8px 30px rgba(0,0,0,.16),0 0 1px rgba(0,0,0,.14);}
+#xtk-root,#xtk-root *{box-sizing:border-box;}
+#xtk-root button,#xtk-root input,#xtk-root select,#xtk-root textarea{font:inherit;letter-spacing:normal;margin:0;text-transform:none;}
+
+#xtk-root .xtk-hub{position:absolute;width:40px;display:flex;flex-direction:column;align-items:center;pointer-events:none;
+  user-select:none;-webkit-user-select:none;transition:opacity .25s ease,visibility .25s ease,transform .3s ease;}
+#xtk-root .xtk-hub.anim-pos{transition:top .28s cubic-bezier(.2,.8,.2,1),opacity .3s ease,transform .3s ease;}
+#xtk-root.xtk-evade .xtk-hub,#xtk-root.xtk-evade .xtk-panel,#xtk-root.xtk-evade .xtk-top-btn{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;}
+#xtk-root.xtk-evade .xtk-hub *{pointer-events:none !important;}
+
+#xtk-root .xtk-main{position:relative;appearance:none;-webkit-appearance:none;border:1px solid var(--xtk-border);padding:0;width:40px;height:40px;
+  border-radius:50%;display:grid;place-items:center;background:var(--xtk-panel);color:var(--xtk-text);cursor:grab;touch-action:none;outline:none;
+  box-shadow:var(--xtk-shadow);pointer-events:auto;
+  transition:background .22s ease,color .22s ease,border-color .22s ease,transform .15s ease;}
+#xtk-root .xtk-main:hover{border-color:var(--xtk-sub);}
+#xtk-root .xtk-main:active{cursor:grabbing;transform:scale(.92);}
+#xtk-root .xtk-main svg{width:18px;height:18px;display:block;}
+#xtk-root .xtk-hub.expanded .xtk-main{background:var(--xtk-primary);border-color:var(--xtk-primary);color:#fff;}
+
+#xtk-root .xtk-subs-wrap{display:grid;grid-template-rows:0fr;width:100%;transition:grid-template-rows .18s cubic-bezier(.2,.9,.3,1);}
+#xtk-root .xtk-hub.expanded .xtk-subs-wrap{grid-template-rows:1fr;}
+#xtk-root .xtk-subs{overflow:clip;overflow-clip-margin:14px;min-height:0;}
+#xtk-root .xtk-subs-in{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:10px;}
+
+#xtk-root .xtk-sub{position:relative;appearance:none;-webkit-appearance:none;border:1px solid var(--xtk-border);padding:0;width:36px;height:36px;
+  border-radius:50%;display:grid;place-items:center;background-color:var(--xtk-panel);color:var(--xtk-sub);cursor:pointer;outline:none;flex-shrink:0;
+  box-shadow:var(--xtk-shadow);opacity:0;transform:translateY(-10px) scale(.6);pointer-events:none;
+  transition:color .16s ease,background-color .16s ease,border-color .16s ease,box-shadow .2s ease,transform .16s cubic-bezier(.2,.9,.3,1),opacity .12s ease;}
+#xtk-root .xtk-hub.expanded .xtk-sub{opacity:1;transform:none;pointer-events:auto;
+  transition-delay:0s,0s,0s,0s,calc(var(--i) * 20ms),calc(var(--i) * 20ms);}
+#xtk-root .xtk-hub:not(.expanded) .xtk-subs-wrap{transition:grid-template-rows .2s cubic-bezier(.4,0,.2,1) .04s;}
+#xtk-root .xtk-hub:not(.expanded) .xtk-sub{transition-delay:0s,0s,0s,0s,calc((3 - var(--i)) * 18ms),calc((3 - var(--i)) * 18ms);}
+#xtk-root .xtk-sub svg{width:18px;height:18px;display:block;}
+#xtk-root .xtk-sub:hover{background-color:color-mix(in srgb,var(--xtk-text) 8%,var(--xtk-panel));color:var(--xtk-text);border-color:var(--xtk-sub);}
+#xtk-root .xtk-hub.expanded .xtk-sub:active{transform:scale(.9);transition-delay:0s;}
+#xtk-root .xtk-sub.on{color:var(--xtk-primary);border-color:var(--xtk-primary);
+  background-color:color-mix(in srgb,var(--xtk-primary) 16%,var(--xtk-panel));
+  box-shadow:var(--xtk-shadow),0 0 10px var(--xtk-primary-glow);}
+#xtk-root .xtk-sub.open{box-shadow:var(--xtk-shadow),0 0 0 3px var(--xtk-primary-soft);}
+#xtk-root .xtk-sub.on.open{box-shadow:var(--xtk-shadow),0 0 0 3px var(--xtk-primary-soft),0 0 10px var(--xtk-primary-glow);}
+#xtk-root .xtk-sub:not(.on).open{color:var(--xtk-text);border-color:var(--xtk-sub);}
+
+#xtk-root .xtk-panel{position:absolute;left:0;top:0;background:var(--xtk-panel);border:1px solid var(--xtk-border);border-radius:16px;
+  box-shadow:var(--xtk-shadow);color:var(--xtk-text);pointer-events:none;opacity:0;visibility:hidden;
+  transform:translateX(var(--dx,12px)) scale(.97);
+  transition:opacity .18s ease,transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s,background .25s ease,border-color .25s ease;}
+#xtk-root .xtk-panel.side-left{--dx:12px;transform-origin:right top;}
+#xtk-root .xtk-panel.side-right{--dx:-12px;transform-origin:left top;}
+#xtk-root .xtk-panel.show{opacity:1;visibility:visible;pointer-events:auto;transform:none;
+  transition:opacity .18s ease,transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s,background .25s ease,border-color .25s ease;}
+#xtk-root .xtk-panel::after{content:'';position:absolute;top:var(--ay,26px);width:10px;height:10px;background:var(--xtk-panel);
+  border:1px solid var(--xtk-border);transform:translateY(-50%) rotate(45deg);}
+#xtk-root .xtk-panel.side-left::after{right:-6px;border-left:0;border-bottom:0;}
+#xtk-root .xtk-panel.side-right::after{left:-6px;border-right:0;border-top:0;}
+
+#xtk-root .xtk-phead{display:flex;align-items:center;gap:10px;padding:12px 12px 12px 14px;border-bottom:1px solid var(--xtk-border);}
+#xtk-root .xtk-picon{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex-shrink:0;
+  background:var(--xtk-primary-soft);color:var(--xtk-primary);}
+#xtk-root .xtk-picon svg{width:17px;height:17px;display:block;}
+#xtk-root .xtk-ptitles{flex:1;min-width:0;}
+#xtk-root .xtk-ptitle{font-size:14px;font-weight:700;line-height:1.25;}
+#xtk-root .xtk-pclose{appearance:none;-webkit-appearance:none;border:0;background:transparent;color:var(--xtk-sub);cursor:pointer;
+  font-size:14px;line-height:1;padding:5px 7px;border-radius:7px;transition:background .15s,color .15s;}
+#xtk-root .xtk-pclose:hover{background:var(--xtk-hover);color:var(--xtk-text);}
+#xtk-root .xtk-pbody{padding:12px 14px 14px;max-height:calc(100vh - 110px);overflow-y:auto;scrollbar-width:thin;transition:opacity .2s ease;}
+#xtk-root .xtk-panel.is-off .xtk-pbody{opacity:.5;}
+
+#xtk-root .xtk-switch{position:relative;width:34px;height:20px;flex-shrink:0;cursor:pointer;display:block;}
+#xtk-root .xtk-switch input{opacity:0;width:0;height:0;position:absolute;}
+#xtk-root .xtk-track{position:absolute;left:0;top:0;right:0;bottom:0;background:var(--xtk-track);border-radius:999px;transition:background .2s ease;}
+#xtk-root .xtk-thumb{position:absolute;top:3px;left:3px;width:14px;height:14px;background:#fff;border-radius:50%;
+  transition:transform .2s cubic-bezier(.2,.8,.2,1);box-shadow:0 1px 3px rgba(0,0,0,.3);}
+#xtk-root .xtk-switch input:checked + .xtk-track{background:var(--xtk-primary);}
+#xtk-root .xtk-switch input:checked + .xtk-track .xtk-thumb{transform:translateX(14px);}
+#xtk-root .xtk-switch input:focus-visible + .xtk-track{box-shadow:0 0 0 3px var(--xtk-primary-soft);}
+
+#xtk-root .xtk-input,#xtk-root .xtk-select{width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--xtk-border);
+  background:var(--xtk-inner);color:var(--xtk-text);outline:none;font-size:13px;transition:border-color .15s;}
+#xtk-root .xtk-input:focus,#xtk-root .xtk-select:focus{border-color:var(--xtk-primary);}
+#xtk-root .xtk-input-sm{padding:6px 8px;font-size:12px;border-radius:7px;}
+#xtk-root .xtk-input::placeholder{color:var(--xtk-sub);}
+#xtk-root .xtk-select{width:86px;flex-shrink:0;color:var(--xtk-primary);font-weight:700;cursor:pointer;}
+#xtk-root .xtk-textarea{height:64px;resize:vertical;font-size:12px;display:block;font-family:inherit;}
+#xtk-root .xtk-btn{white-space:nowrap;appearance:none;-webkit-appearance:none;border:0;border-radius:8px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;transition:filter .15s,background .15s,transform .1s;}
+#xtk-root .xtk-btn:active{transform:scale(.96);}
+#xtk-root .xtk-btn-primary{background:var(--xtk-primary);color:#fff;}
+#xtk-root .xtk-btn-primary:hover{filter:brightness(1.1);}
+#xtk-root .xtk-btn-ghost{background:transparent;color:var(--xtk-text);border:1px solid var(--xtk-border);}
+#xtk-root .xtk-btn-ghost:hover{background:var(--xtk-hover);}
+#xtk-root .xtk-btn-flex{flex:1;font-size:12px;padding:6px;}
+#xtk-root .xtk-btnrow{display:flex;gap:6px;margin-top:6px;}
+
+#xtk-root .xtk-xb-add{display:flex;gap:8px;align-items:stretch;}
+#xtk-root .xtk-addgroup{flex:1;min-width:0;display:flex;align-items:stretch;border:1px solid var(--xtk-border);border-radius:10px;
+  background:var(--xtk-inner);overflow:hidden;transition:border-color .15s ease;}
+#xtk-root .xtk-addgroup:focus-within{border-color:var(--xtk-primary);}
+#xtk-root .xtk-addgroup .xtk-select{width:auto;flex-shrink:0;border:0;border-right:1px solid var(--xtk-border);border-radius:0;
+  background-color:transparent;-webkit-appearance:none;appearance:none;padding:8px 22px 8px 10px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b98a5' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 7px center;background-size:10px;}
+#xtk-root .xtk-addgroup .xtk-input{flex:1;min-width:0;border:0;border-radius:0;background:transparent;padding:8px 10px;}
+#xtk-root .xtk-addbtn{flex-shrink:0;padding:0 16px;border-radius:10px;}
+#xtk-root .xtk-select option{background:var(--xtk-panel);color:var(--xtk-text);}
+#xtk-root .xtk-counter{margin:10px 0 8px;color:var(--xtk-primary);font-size:12px;}
+#xtk-root .xtk-box{border:1px solid var(--xtk-border);border-radius:10px;overflow:hidden;background:var(--xtk-inner);}
+#xtk-root .xtk-tabs{display:flex;border-bottom:1px solid var(--xtk-border);}
+#xtk-root .xtk-tab{flex:1;text-align:center;padding:8px 0;cursor:pointer;font-weight:600;color:var(--xtk-sub);
+  border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .15s,border-color .15s;}
+#xtk-root .xtk-tab:hover{color:var(--xtk-text);}
+#xtk-root .xtk-tab.active{color:var(--xtk-text);border-bottom-color:var(--xtk-primary);}
+#xtk-root .xtk-search{padding:8px;border-bottom:1px solid var(--xtk-border);background:var(--xtk-panel);}
+#xtk-root .xtk-list{max-height:168px;overflow-y:auto;padding:0 4px;background:var(--xtk-panel);scrollbar-width:thin;}
+#xtk-root .xtk-li{display:flex;justify-content:space-between;align-items:center;padding:8px 6px;border-bottom:1px solid var(--xtk-border);font-size:13px;}
+#xtk-root .xtk-li:last-child{border-bottom:0;}
+#xtk-root .xtk-li-t{flex:1;word-break:break-all;padding-right:10px;}
+#xtk-root .xtk-li-del{color:var(--xtk-danger);cursor:pointer;font-size:12px;font-weight:600;padding:6px 10px;margin:-4px -6px;border-radius:6px;transition:background .15s;}
+#xtk-root .xtk-li-del:hover{background:rgba(244,33,46,.12);}
+#xtk-root .xtk-tag-re{color:var(--xtk-regex);border:1px solid var(--xtk-regex);border-radius:3px;padding:1px 4px;margin-right:6px;font-size:10px;}
+#xtk-root .xtk-empty{color:var(--xtk-sub);font-size:12px;text-align:center;padding:14px 0;}
+#xtk-root .xtk-links{display:flex;justify-content:center;gap:16px;margin-top:8px;font-size:11px;}
+#xtk-root .xtk-link{color:var(--xtk-sub);cursor:pointer;padding:4px 2px;transition:color .15s;}
+#xtk-root .xtk-link:hover{color:var(--xtk-text);}
+#xtk-root .xtk-link-danger:hover{color:var(--xtk-danger);}
+#xtk-root .xtk-link-primary:hover{color:var(--xtk-primary);}
+#xtk-root .xtk-check{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--xtk-sub);margin-top:8px;cursor:pointer;user-select:none;}
+#xtk-root .xtk-check input{margin:0;cursor:pointer;}
+
+#xtk-root .xtk-slider-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;margin-bottom:8px;}
+#xtk-root .xtk-slider-label{color:var(--xtk-sub);font-weight:500;}
+#xtk-root .xtk-slider-val{color:var(--xtk-primary);font-weight:700;background:var(--xtk-primary-soft);padding:1px 7px;border-radius:6px;font-variant-numeric:tabular-nums;}
+#xtk-root .xtk-range{-webkit-appearance:none;appearance:none;width:100%;height:4px;background:var(--xtk-track);border-radius:999px;outline:none;display:block;margin:0 0 10px;padding:0;border:0;}
+#xtk-root .xtk-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;background:var(--xtk-primary);
+  cursor:pointer;border:2px solid #fff;box-shadow:0 0 6px var(--xtk-primary-glow);}
+#xtk-root .xtk-range::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:var(--xtk-primary);cursor:pointer;border:2px solid #fff;}
+#xtk-root .xtk-chips{display:flex;gap:6px;}
+#xtk-root .xtk-chip{flex:1;padding:3px 0;font-size:11px;font-weight:600;border-radius:6px;background:var(--xtk-inner);color:var(--xtk-sub);
+  border:1px solid var(--xtk-border);cursor:pointer;text-align:center;transition:all .15s ease;}
+#xtk-root .xtk-chip:hover{background:var(--xtk-primary-soft);color:var(--xtk-primary);border-color:var(--xtk-primary);}
+#xtk-root .xtk-chip.active{background:var(--xtk-primary);color:#fff;border-color:var(--xtk-primary);}
+#xtk-root .xtk-sec{font-size:11px;font-weight:700;color:var(--xtk-sub);margin:14px 0 7px;}
+#xtk-root .xtk-pbody > .xtk-sec:first-child{margin-top:0;}
+#xtk-root .xtk-pbody > .xtk-slider:not(:first-child){margin-top:12px;}
+#xtk-root .xtk-chipbox{display:flex;flex-wrap:wrap;gap:6px;}
+#xtk-root .xtk-tog{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:center;gap:4px;padding:5px 11px;border-radius:999px;
+  border:1px solid var(--xtk-border);background:var(--xtk-inner);color:var(--xtk-sub);font-size:12px;font-weight:600;line-height:1.3;cursor:pointer;
+  white-space:nowrap;transition:background .15s ease,border-color .15s ease,color .15s ease,transform .1s ease;}
+#xtk-root .xtk-tog:hover{color:var(--xtk-text);border-color:var(--xtk-sub);}
+#xtk-root .xtk-tog:active{transform:scale(.96);}
+#xtk-root .xtk-tog.on{background:var(--xtk-primary-soft);border-color:var(--xtk-primary);color:var(--xtk-primary);}
+#xtk-root .xtk-tog.on::before{content:'✓';font-size:11px;}
+
+#xtk-root .xtk-toast{position:absolute;left:0;top:0;max-width:290px;white-space:normal;background:var(--xtk-panel);border:1px solid var(--xtk-border);
+  border-radius:8px;padding:6px 10px;font-size:11px;box-shadow:var(--xtk-shadow);opacity:0;transition:opacity .25s ease;pointer-events:none;}
+#xtk-root .xtk-banner{position:absolute;left:0;top:0;width:230px;background:var(--xtk-panel);border:1px solid var(--xtk-border);
+  border-radius:10px;padding:8px 10px;font-size:11px;box-shadow:var(--xtk-shadow);line-height:1.5;pointer-events:auto;}
+#xtk-root .xtk-banner-btns{display:flex;gap:6px;margin-top:6px;}
+#xtk-root .xtk-bbtn{flex:1;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--xtk-border);cursor:pointer;}
+#xtk-root .xtk-bbtn-primary{background:var(--xtk-primary);border-color:var(--xtk-primary);color:#fff;font-weight:600;}
+
+.xtk-qb-btn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:6px;border-radius:4px;
+  color:#71767b;opacity:0;pointer-events:none;cursor:pointer;vertical-align:middle;flex-shrink:0;transition:opacity .15s ease,color .15s ease,background .15s ease;}
+article:not(article article):hover .xtk-qb-btn,
+article[data-testid="tweet"]:hover .xtk-qb-btn{opacity:0.48;pointer-events:auto;}
+.xtk-qb-btn:hover{opacity:1 !important;color:#f4212e !important;background:rgba(244,33,46,.12);}
+.xtk-qb-btn svg{width:13px;height:13px;display:block;}
+
+#xtk-root .xtk-top-btn{position:fixed;bottom:28px;width:38px;height:38px;border-radius:50%;
+  background:var(--xtk-panel);border:1px solid var(--xtk-border);color:var(--xtk-sub);
+  box-shadow:var(--xtk-shadow);display:grid;place-items:center;cursor:pointer;outline:none;
+  opacity:0;visibility:hidden;pointer-events:none;transform:translateY(12px) scale(.9);
+  transition:opacity .22s ease,transform .22s cubic-bezier(.2,.8,.2,1),visibility 0s linear .22s,background .2s,border-color .2s,color .2s;}
+#xtk-root .xtk-top-btn.show{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity .22s ease,transform .22s cubic-bezier(.2,.8,.2,1),visibility 0s;}
+#xtk-root .xtk-top-btn:hover{color:var(--xtk-primary);border-color:var(--xtk-primary);background:var(--xtk-primary-soft);}
+#xtk-root .xtk-top-btn:active{transform:scale(.92);}
+#xtk-root .xtk-top-btn svg{width:18px;height:18px;display:block;}
+
+@media (prefers-reduced-motion: reduce){
+  #xtk-root *{transition-duration:.01ms !important;transition-delay:0s !important;}
+}
+`;
+
+  function updateTheme() {
+    if (!rootEl || !document.body) return;
+    const rgb = (getComputedStyle(document.body).backgroundColor || '').match(/\d+/g);
+    if (!rgb) return;
+    const r = parseInt(rgb[0]), g = parseInt(rgb[1]), b = parseInt(rgb[2]);
+    const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+    let t = 'light';
+    if (r === 21 && g === 32 && b === 43) t = 'dim';
+    else if (brightness < 128) t = 'dark';
+    if (rootEl.getAttribute('data-theme') !== t) rootEl.setAttribute('data-theme', t);
+  }
+
+  function isBlockingModalVisible() {
+    const nodes = document.querySelectorAll('[aria-modal="true"], [role="dialog"]');
+    for (const el of nodes) {
+      if (el.closest('#xtk-root')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return true;
+    }
+    return false;
+  }
+
+  function searchCoversHub() {
+    if (!hubEl || !MN.isEnabled()) return false;
+    const col = document.querySelector('aside:focus-within, [data-testid="sidebarColumn"]:focus-within');
+    if (!col) return false;
+    const c = col.getBoundingClientRect();
+    const h = hubEl.getBoundingClientRect();
+    return h.right > c.left - 8 && h.left < c.right + 8 && h.top < c.top + 560;
+  }
+
+  function setHubPos(l, t) {
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const w = hubEl.offsetWidth || HUB_W;
+    const hh = hubEl.offsetHeight || HUB_W;
+    if (typeof t !== 'number' || isNaN(t)) t = 68;
+    t = Math.max(4, Math.min(window.innerHeight - hh - 4, t));
+    hub.top = t;
+    hubEl.style.top = t + 'px';
+
+    if (hub.dockRight) {
+      hubEl.style.left = 'auto';
+      hubEl.style.right = '20px';
+      hub.left = vw - w - 20;
+    } else {
+      hubEl.style.right = 'auto';
+      if (typeof l !== 'number' || isNaN(l)) l = vw - w - 20;
+      l = Math.max(4, Math.min(vw - w - 4, l));
+      hub.left = l;
+      hubEl.style.left = l + 'px';
+    }
+  }
+
+  function ensureFits() {
+    const need = HUB_W + 10 + MODS.length * 46;
+    const r = hubEl.getBoundingClientRect();
+    if (r.top + need > window.innerHeight - 8) {
+      const nt = Math.max(4, window.innerHeight - need - 8);
+      hubEl.classList.add('anim-pos');
+      hubEl.style.top = nt + 'px';
+      hub.top = nt;
+      setTimeout(() => { hubEl.classList.remove('anim-pos'); positionMenu(); saveHub(); }, 320);
+    }
+  }
+
+  function syncAll() {
+    MODS.forEach(mod => {
+      const on = mod.isEnabled();
+      const btn = subBtns[mod.id];
+      if (btn) {
+        btn.classList.toggle('on', on);
+        btn.classList.toggle('open', hub.menu === mod.id);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.title = mod.name + (IS_ZH ? '：' : ': ') + (on ? L('已开启', 'On') : L('已关闭', 'Off')) +
+          (mod.hasMenu ? L('（点击打开菜单，右键快速开关）', ' (Click: settings · Right-click: toggle)') : L('（点击开关）', ' (Click to toggle)'));
+      }
+      const p = panels[mod.id];
+      if (p) {
+        p.classList.toggle('is-off', !on);
+        const cb = p.querySelector('[data-r="master"]');
+        if (cb) cb.checked = on;
+      }
+    });
+  }
+
+  function ensurePanel(mod) {
+    if (panels[mod.id]) return panels[mod.id];
+    const p = document.createElement('div');
+    p.className = 'xtk-panel side-left';
+    p.dataset.id = mod.id;
+    p.style.width = PANEL_W + 'px';
+    p.innerHTML = `
+      <div class="xtk-phead">
+        <span class="xtk-picon">${mod.icon}</span>
+        <div class="xtk-ptitles"><div class="xtk-ptitle">${mod.name}</div></div>
+        <label class="xtk-switch" title="${L('开关此工具', 'Toggle tool')}"><input type="checkbox" data-r="master" /><span class="xtk-track"><span class="xtk-thumb"></span></span></label>
+        <button class="xtk-pclose" type="button" title="${L('关闭菜单', 'Close')}">✕</button>
+      </div>
+      <div class="xtk-pbody"></div>`;
+    rootEl.appendChild(p);
+    panels[mod.id] = p;
+
+    mod.buildMenu(p.querySelector('.xtk-pbody'));
+
+    p.querySelector('[data-r="master"]').addEventListener('change', (e) => {
+      mod.setEnabled(e.target.checked);
+      syncAll();
+    });
+    p.querySelector('.xtk-pclose').addEventListener('click', () => closeMenu());
+
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => { if (hub.menu === mod.id) positionMenu(); }).observe(p);
+    }
+    syncAll();
+    void p.offsetWidth;
+    return p;
+  }
+
+  function positionMenu() {
+    const id = hub.menu;
+    if (!id || !panels[id] || !hubEl) return;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const panel = panels[id];
+    const btn = subBtns[id];
+    const hr = hubEl.getBoundingClientRect();
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    const gap = 14, m = 10;
+    const openLeft = (hr.left + hr.width / 2) > vw / 2;
+
+    let left = openLeft ? hr.left - gap - pw : hr.right + gap;
+    left = Math.max(m, Math.min(vw - pw - m, left));
+    let top = hr.top;
+    top = Math.max(m, Math.min(window.innerHeight - ph - m, top));
+
+    let ay = 26;
+    if (btn) {
+      const br = btn.getBoundingClientRect();
+      ay = br.top + br.height / 2 - top;
+    }
+    ay = Math.max(22, Math.min(ph - 22, ay));
+
+    panel.classList.toggle('side-left', openLeft);
+    panel.classList.toggle('side-right', !openLeft);
+    panel.style.left = left + 'px';
+    panel.style.top = top + 'px';
+    panel.style.setProperty('--ay', ay + 'px');
+  }
+
+  let collapseTimer = null;
+  let hubHovered = false;
+
+  function clearAutoCollapse() {
+    if (collapseTimer) {
+      clearTimeout(collapseTimer);
+      collapseTimer = null;
+    }
+  }
+
+  function scheduleAutoCollapse() {
+    clearAutoCollapse();
+    if (!hub.expanded || hub.menu || hubHovered) return;
+    collapseTimer = setTimeout(() => {
+      collapseTimer = null;
+      if (hub.expanded && !hub.menu && !hubHovered) {
+        setExpanded(false);
+      }
+    }, 5000);
+  }
+
+  function openMenu(id) {
+    const mod = MODS.find(m => m.id === id);
+    if (!mod || !mod.hasMenu) return;
+    ensurePanel(mod);
+    hub.menu = id;
+    clearAutoCollapse();
+    positionMenu();
+    Object.keys(panels).forEach(pid => panels[pid].classList.toggle('show', pid === id));
+    syncAll();
+    saveHub();
+  }
+
+  function closeMenu() {
+    hub.menu = null;
+    Object.keys(panels).forEach(pid => panels[pid].classList.remove('show'));
+    syncAll();
+    saveHub();
+    scheduleAutoCollapse();
+  }
+
+  function setExpanded(v) {
+    hub.expanded = !!v;
+    hubEl.classList.toggle('expanded', hub.expanded);
+    if (hub.expanded) {
+      ensureFits();
+      scheduleAutoCollapse();
+    } else {
+      clearAutoCollapse();
+      if (hub.menu) closeMenu();
+    }
+    syncAll();
+    saveHub();
+  }
+
+  function toggleModule(mod) {
+    const next = !mod.isEnabled();
+    mod.setEnabled(next);
+    syncAll();
+    showToast(mod.name + (next ? L(' 已开启', ' On') : L(' 已关闭', ' Off')), false);
+    scheduleAutoCollapse();
+  }
+
+  function positionTopButton() {
+    if (!topBtnEl) return;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const col = document.querySelector('main, [data-testid="primaryColumn"]');
+    let targetLeft;
+    if (col) {
+      const r = col.getBoundingClientRect();
+      targetLeft = Math.max(16, Math.min(vw - 50, r.right + 12));
+    } else {
+      const tw = MN.getTimelineWidth();
+      targetLeft = Math.min(vw - 50, (vw / 2) + (tw / 2) + 12);
+    }
+    topBtnEl.style.left = targetLeft + 'px';
+    topBtnEl.style.bottom = (targetLeft > vw - 135) ? '86px' : '28px';
+  }
+
+  function updateTopButtonVisibility() {
+    if (!topBtnEl) return;
+    const scrolled = (window.scrollY || document.documentElement.scrollTop || 0) > 400;
+    topBtnEl.classList.toggle('show', scrolled);
+    if (scrolled) positionTopButton();
+  }
+
+  function buildHub() {
+    const style = document.createElement('style');
+    style.id = 'xtk-style';
+    style.textContent = CSS;
+    (document.head || document.documentElement).appendChild(style);
+
+    rootEl = document.createElement('div');
+    rootEl.id = 'xtk-root';
+    rootEl.setAttribute('data-theme', 'dark');
+
+    hubEl = document.createElement('div');
+    hubEl.className = 'xtk-hub' + (hub.expanded ? ' expanded' : '');
+    hubEl.innerHTML = `
+      <button class="xtk-main" type="button" aria-label="${L('X 轻净工具箱', 'X Neat')}">${ICONS.x}</button>
+      <div class="xtk-subs-wrap"><div class="xtk-subs"><div class="xtk-subs-in"></div></div></div>`;
+    rootEl.appendChild(hubEl);
+
+    const main = hubEl.querySelector('.xtk-main');
+    function updateMainTitle() {
+      main.title = hub.dockRight
+        ? L('X 轻净工具箱（点击展开，上下拖动调高度，右键切换自由拖动）', 'X Neat (Click: expand · Drag vertically · Right-click: free drag)')
+        : L('X 轻净工具箱（点击展开，拖动可移动，右键开启始终吸附右侧）', 'X Neat (Click: expand · Drag anywhere · Right-click: dock right)');
+    }
+    updateMainTitle();
+
+    topBtnEl = document.createElement('button');
+    topBtnEl.type = 'button';
+    topBtnEl.className = 'xtk-top-btn';
+    topBtnEl.title = L('回到顶部（不刷新推文）', 'Back to top (no refresh)');
+    topBtnEl.setAttribute('aria-label', L('回到顶部', 'Back to top'));
+    topBtnEl.innerHTML = ICONS.top;
+    topBtnEl.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    rootEl.appendChild(topBtnEl);
+
+    const subsIn = hubEl.querySelector('.xtk-subs-in');
+    MODS.forEach((mod, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'xtk-sub';
+      btn.style.setProperty('--i', String(i));
+      btn.innerHTML = mod.icon;
+      btn.addEventListener('click', () => {
+        if (mod.hasMenu) {
+          if (hub.menu === mod.id) closeMenu(); else openMenu(mod.id);
+        } else {
+          toggleModule(mod);
+        }
+      });
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleModule(mod);
+      });
+      subsIn.appendChild(btn);
+      subBtns[mod.id] = btn;
+    });
+
+    document.documentElement.appendChild(rootEl);
+    updateTheme();
+    setHubPos(hub.left, hub.top);
+    syncAll();
+
+    let dragging = false, moved = false, sx = 0, sy = 0, il = 0, it = 0;
+    main.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      dragging = true; moved = false;
+      sx = e.clientX; sy = e.clientY;
+      const r = hubEl.getBoundingClientRect();
+      il = r.left; it = r.top;
+      try { main.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    main.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (!moved && Math.hypot(dx, dy) > 4) moved = true;
+      if (moved) {
+        setHubPos(il + dx, it + dy);
+        positionMenu();
+      }
+    });
+    main.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      try { main.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (moved) saveHub(); else setExpanded(!hub.expanded);
+    });
+    main.addEventListener('pointercancel', () => { dragging = false; });
+    main.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hub.dockRight = !hub.dockRight;
+      setHubPos(hubEl.getBoundingClientRect().left, hub.top);
+      positionMenu();
+      updateMainTitle();
+      saveHub();
+      showToast(hub.dockRight ? L('已开启：始终吸附右侧', 'Docked to right edge') : L('已切换：自由拖动位置', 'Free-drag mode'), false);
+    });
+
+    hubEl.addEventListener('pointerenter', () => {
+      hubHovered = true;
+      clearAutoCollapse();
+    });
+    hubEl.addEventListener('pointerleave', () => {
+      hubHovered = false;
+      scheduleAutoCollapse();
+    });
+
+    window.addEventListener('resize', () => {
+      setHubPos(hub.left, hub.top);
+      positionMenu();
+      positionTopButton();
+    });
+
+    window.addEventListener('scroll', updateTopButtonVisibility, { passive: true });
+
+    if (hub.expanded && hub.menu) {
+      const mod = MODS.find(m => m.id === hub.menu);
+      if (mod && mod.hasMenu) openMenu(mod.id); else hub.menu = null;
+    } else {
+      hub.menu = null;
+      scheduleAutoCollapse();
+    }
+  }
+
+  function whenBody(cb) {
+    if (document.body) { cb(); return; }
+    const f = () => {
+      if (document.body) {
+        document.removeEventListener('DOMContentLoaded', f);
+        cb();
+      }
+    };
+    document.addEventListener('DOMContentLoaded', f);
+  }
+
+  function init() {
+    loadHub();
+    buildHub();
+    XB.init();
+    VW.start();
+    MN.init();
+
+    if (!IS_EXISTING_USER && !localStorage.getItem('x_neat_onboarded_v1')) {
+      localStorage.setItem('x_neat_onboarded_v1', '1');
+      setTimeout(() => {
+        showToast(
+          L('X 轻净工具箱已就绪：点击右侧 X 图标可开启极简 / 压缩 / 屏蔽', 'X Neat ready: click the X icon on the right for Minimal UI, Compact Media & Filter'),
+          false,
+          4500
+        );
+      }, 1200);
+    }
+
+    new MutationObserver(updateTheme).observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!hub.menu) return;
+      if (rootEl && rootEl.contains(e.target)) return;
+      closeMenu();
+    }, true);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && hub.menu && !location.href.includes('/photo/')) {
+        closeMenu();
+      }
+    });
+
+    const runTicks = () => {
+      rootEl.classList.toggle('xtk-evade', isBlockingModalVisible() || searchCoversHub());
+      XB.tick();
+      SM.tick();
+      VW.tick();
+      MN.tick();
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) runTicks();
+    });
+
+    setInterval(() => {
+      if (document.hidden) return;
+      runTicks();
+    }, 500);
+  }
+
+  whenBody(init);
+
+  const earlyTimer = setInterval(() => {
+    if (document.body) { clearInterval(earlyTimer); return; }
+    SM.tick();
+  }, 300);
+})();
