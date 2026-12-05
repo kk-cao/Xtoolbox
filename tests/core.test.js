@@ -16,6 +16,8 @@ import {
   createStorage,
   createGmStorage,
   detectIsZh,
+  el,
+  createScope,
   buildSection,
   buildSwitch,
   buildSwitchRow,
@@ -99,6 +101,9 @@ function createMiniDom() {
       addEventListener(type, fn) {
         if (!listeners.has(type)) listeners.set(type, new Set());
         listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
       },
       dispatch(type) {
         for (const fn of Array.from(listeners.get(type) || [])) fn({ target: el });
@@ -492,4 +497,69 @@ test('tokens.css.js: balanced braces, no transition:all, includes xtb-qb-btn', (
   assert.ok(!/transition\s*:\s*all\b/i.test(XTB_CSS), 'transition: all is forbidden');
   assert.ok(XTB_CSS.includes('.xtb-qb-btn'));
   assert.ok(XTB_CSS.includes('--xtb-z-modal:2147483645'));
+});
+
+test('el() and createScope() primitives cover props, children, events, timers & dispose', async () => {
+  const doc = createMiniDom();
+  let clicks = 0;
+  const child = el('span', { $doc: doc, class: 'c', text: 'hi' });
+  const box = el(
+    'div',
+    {
+      $doc: doc.body,
+      id: 'demo',
+      class: 'wrap',
+      style: { color: 'red', '--xtb-x': '10px' },
+      role: 'region',
+      'data-k': '1',
+      attrs: { 'aria-label': 'demo-box', hidden: false },
+      hidden: true,
+      onClick: () => { clicks += 1; }
+    },
+    null,
+    undefined,
+    false,
+    [child, el('em', { $doc: doc, html: '<svg></svg>' })]
+  );
+  assert.equal(box.id, 'demo');
+  assert.equal(box.className, 'wrap');
+  assert.equal(box.hidden, true);
+  assert.equal(box.style.color, 'red');
+  assert.equal(box.style.getPropertyValue('--xtb-x'), '10px');
+  assert.equal(box.getAttribute('role'), 'region');
+  assert.equal(box.getAttribute('data-k'), '1');
+  assert.equal(box.getAttribute('aria-label'), 'demo-box');
+  assert.equal(box.getAttribute('hidden'), null);
+  assert.equal(box.children.length, 2);
+  assert.equal(box.children[0].textContent, 'hi');
+  assert.equal(box.children[1].innerHTML, '<svg></svg>');
+  box.dispatch('click');
+  assert.equal(clicks, 1);
+
+  const scope = createScope();
+  let scopedClicks = 0;
+  let cleaned = 0;
+  let timerFired = 0;
+  let rafFired = 0;
+  const offClick = scope.on(box, 'click', () => { scopedClicks += 1; });
+  box.dispatch('click');
+  assert.equal(scopedClicks, 1);
+  offClick();
+  box.dispatch('click');
+  assert.equal(scopedClicks, 1);
+
+  scope.on(box, 'click', () => { scopedClicks += 10; });
+  scope.timer(() => { timerFired += 1; }, 40);
+  scope.raf(() => { rafFired += 1; });
+  scope.add(() => { cleaned += 1; });
+  scope.add(() => { throw new Error('isolated'); });
+  scope.dispose();
+  scope.dispose();
+
+  box.dispatch('click');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(scopedClicks, 1);
+  assert.equal(cleaned, 1);
+  assert.equal(timerFired, 0);
+  assert.equal(rafFired, 0);
 });

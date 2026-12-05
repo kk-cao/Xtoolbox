@@ -2,7 +2,7 @@
 // @name               Xtoolbox
 // @name:zh-CN         Xtoolbox · X 阅读与效率工具箱
 // @namespace          https://github.com/kk-cao/Xtoolbox
-// @version            1.0.0
+// @version            1.1.0
 // @description        Minimal layout, compact media, enhanced image viewer, and local keyword filter with WebDAV sync for X (Twitter).
 // @description:zh-CN  为 X (Twitter) 打造的轻量效率工具箱：极简布局、媒体压缩、看图增强与本地关键词屏蔽（支持 WebDAV 云同步），原生融入左侧导航栏与 Alt+X 控制中心。
 // @author             kk-cao

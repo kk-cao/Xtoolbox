@@ -1,66 +1,41 @@
 import {
-  STORAGE_KEYS,
-  injectStyle,
-  ensureHideStyles,
-  resolveTweetContainer,
-  storage,
-  L,
-  buildSection,
-  buildSwitchRow,
-  buildSegmentedRow
+  STORAGE_KEYS, injectStyle, ensureHideStyles, resolveTweetContainer,
+  storage, L, createScope, buildSection, buildSwitchRow, buildSegmentedRow
 } from '../../core/shared.js';
 import { router } from '../../core/router.js';
 
 const STYLE_ID = 'xtb-minimal-styles';
-const FIXED_NAV_Z = 500;
-const SEARCH_NARROW = 92;
-const SEARCH_WIDE = 370;
-const RIGHT_SIDEBAR_RESERVE = 374;
-const ALLOWED_WIDTHS = [600, 800, 1000];
-
-const DEFAULT_SETTINGS = Object.freeze({
-  hideRightSidebar: true,
-  iconOnlyNav: true,
+const NAV_Z = 500, SRCH_N = 92, SRCH_W = 370, SB_RES = 374;
+const WIDTHS = [600, 800, 1000];
+const BOOL_KEYS = [
+  'hideRightSidebar', 'iconOnlyNav', 'hidePromotedPosts', 'hideTopicsSuggestions',
+  'hideCalls', 'hideCreatorStudio', 'hidePremium', 'hideViewCount',
+  'hideGrok', 'compactSettings', 'chatNative'
+];
+const DEFAULTS = Object.freeze({
   timelineWidth: 600,
-  hidePromotedPosts: true,
-  hideTopicsSuggestions: true,
-  hideCalls: true,
-  hideCreatorStudio: true,
-  hidePremium: true,
-  hideViewCount: true,
-  hideGrok: true,
-  compactSettings: true,
-  chatNative: true
+  ...Object.fromEntries(BOOL_KEYS.map((k) => [k, true]))
 });
 
-const HTML_STATE_CLASSES = [
-  'xtb-app-page',
-  'xtb-settings-page',
-  'xtb-grok-page',
-  'xtb-chat-page',
-  'xtb-search-page',
-  'xtb-userlist-page',
-  'xtb-sb-collapsed'
-];
-
-const TAG_ROW = 'xtb-settings-row';
-const TAG_LIST = 'xtb-settings-list';
-const TAG_DETAIL = 'xtb-settings-detail';
-const NAV_HIDE_ATTR = 'data-xtb-nav-hide';
+const STATE_CLS = 'app-page settings-page grok-page chat-page search-page userlist-page sb-collapsed'
+  .split(' ').map((c) => `xtb-${c}`);
+const TAG_ROW = 'xtb-settings-row', TAG_LIST = 'xtb-settings-list', TAG_DETAIL = 'xtb-settings-detail';
+const NAV_ATTR = 'data-xtb-nav-hide';
+const DT = (v) => `[data-testid="${v}"]`;
+const DLG = '[role="dialog"]';
+const SET_LINK = 'a[href^="/settings"]';
+const PAID_SEL = 'a[href*="twclid="],a[href*="utm_medium=paid"]';
+const BODY_SEL = `${DT('tweetText')},${DT('card.wrapper')},div[dir="auto"]:not(a *)`;
 
 const RE_SETTINGS = /^\/settings(?:\/|$)/;
 const RE_GROK = /^\/i\/grok(?:\/|$)/;
-const RE_CHAT_PATH = /^\/(?:messages|i\/chat)(?:\/|$)/;
+const RE_CHAT = /^\/(?:messages|i\/chat)(?:\/|$)/;
 const RE_SEARCH = /^\/search(?:\/|$)/;
 const RE_USER_LIST = /^\/(?:i\/connect_people(?:\/|$)|[^/]+\/(?:followers|following|verified_followers)(?:\/|$)|i\/lists\/\d+\/members(?:\/|$))/;
 
-const AD_LABELS = new Set([
-  '广告', '廣告', '推广', '推廣', '广告推广',
-  'Ad', 'Promoted', 'Sponsored',
-  '広告', 'プロモーション', '광고'
-]);
+const AD_LABELS = new Set('广告 廣告 推广 推廣 广告推广 Ad Promoted Sponsored 広告 プロモーション 광고'.split(' '));
 const AD_PHRASE_RE = /^(来自\s+\S+\s*的?(?:广告|推广)|來自\s+\S+\s*的?(?:廣告|推廣)|(?:Ad|Promoted|Sponsored)\s+(?:by|from|·)\s+\S+|From\s+\S+\s+·?\s*(?:Ad|Promoted|Sponsored))/i;
-const TOPIC_HEADING_RE = /^(推荐关注|推薦關注|Who to follow|Topics to follow|相关话题|你可能喜欢)$/i;
+const TOPIC_RE = /^(推荐关注|推薦關注|Who to follow|Topics to follow|相关话题|你可能喜欢)$/i;
 
 const NAV_RULES = {
   hideCalls: { tag: 'calls', label: /呼叫|通话|通話|\bcalls?\b/i, href: /^\/i\/calls?/i },
@@ -68,1198 +43,547 @@ const NAV_RULES = {
   hidePremium: { tag: 'premium', label: /premium/i, href: /premium_sign_up|^\/i\/premium|^\/premium/i }
 };
 
+const COMPOSE_MASK =
+  'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'black\' stroke-width=\'1.8\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpath d=\'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\'/%3E%3Cpath d=\'M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\'/%3E%3C/svg%3E") center / contain no-repeat';
+
+const PANE_SWITCHES = [
+  [['布局与侧栏', 'Layout & Sidebars'], [
+    ['iconOnlyNav', '精简图标侧栏', 'Icon-only left sidebar', '左侧栏仅保留图标与头像', 'Show only icons and avatar in the left sidebar'],
+    ['hideRightSidebar', '隐藏右侧趋势栏', 'Hide right sidebar', '保留搜索框，聚焦时展开', 'Keep search box, expands on focus'],
+    ['compactSettings', '设置页紧凑双栏', 'Compact settings layout', '收拢设置列表与详情间距', 'Tighten spacing between settings list and details'],
+    ['chatNative', '私信页保持原生双栏', 'Keep native Messages layout', '聊天与私信页不套用时间线宽度', 'Skip timeline width override on Messages pages']
+  ]],
+  [['隐藏内容', 'Hide Clutter'], [
+    ['hidePromotedPosts', '推广帖子', 'Promoted posts'],
+    ['hideTopicsSuggestions', '话题与推荐关注', 'Topics & who to follow'],
+    ['hideGrok', 'Grok 入口', 'Grok entries'],
+    ['hidePremium', 'Premium 入口', 'Premium entry'],
+    ['hideCreatorStudio', '创作者工作室', 'Creator Studio'],
+    ['hideViewCount', '帖子浏览量', 'Post view counts'],
+    ['hideCalls', '语音与视频呼叫', 'Audio & video calls']
+  ]]
+];
+
+const getDoc = () => (typeof document !== 'undefined' ? document : null);
+const getWin = () => (typeof window !== 'undefined' ? window : null);
+
 export function normalizeTimelineWidth(v) {
   const n = Number(v);
-  if (ALLOWED_WIDTHS.includes(n)) return n;
-  if (!Number.isFinite(n) || n <= 600) return 600;
-  if (n <= 800) return 800;
-  return 1000;
+  return !Number.isFinite(n) || n <= 600 ? 600 : n <= 800 ? 800 : 1000;
 }
 
 export function loadMinimalSettings(raw) {
-  const result = { ...DEFAULT_SETTINGS };
-  let parsed = null;
-  if (typeof raw === 'string') {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      parsed = null;
-    }
-  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    parsed = raw;
+  const res = { ...DEFAULTS };
+  let p = raw;
+  if (typeof raw === 'string') { try { p = JSON.parse(raw); } catch { p = null; } }
+  if (p && typeof p === 'object' && !Array.isArray(p)) {
+    if (Object.hasOwn(p, 'timelineWidth')) res.timelineWidth = normalizeTimelineWidth(p.timelineWidth);
+    for (const k of BOOL_KEYS) if (typeof p[k] === 'boolean') res[k] = p[k];
   }
-
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    for (const key of Object.keys(DEFAULT_SETTINGS)) {
-      if (!Object.prototype.hasOwnProperty.call(parsed, key)) continue;
-      if (key === 'timelineWidth') {
-        result.timelineWidth = normalizeTimelineWidth(parsed.timelineWidth);
-      } else if (typeof parsed[key] === 'boolean') {
-        result[key] = parsed[key];
-      }
-    }
-  }
-
-  result.timelineWidth = normalizeTimelineWidth(result.timelineWidth);
-  return result;
+  return res;
 }
 
-export function resolveMinimalEnabled(st = storage) {
-  return st.get(STORAGE_KEYS.MINIMAL_ENABLED, null) === '1';
-}
+export const resolveMinimalEnabled = (st = storage) => st.get(STORAGE_KEYS.MINIMAL_ENABLED, null) === '1';
 
 export function classifyRoute(pathname, search = '') {
   const path = typeof pathname === 'string' ? pathname : '';
   const qs = typeof search === 'string' ? search : '';
-  const isSettings = RE_SETTINGS.test(path);
-  const isGrok = RE_GROK.test(path);
-  const isChatPath = RE_CHAT_PATH.test(path);
   const isSearch = RE_SEARCH.test(path);
-
   let isSearchUsers = false;
   if (isSearch && qs) {
     try {
-      const params = new URLSearchParams(qs.startsWith('?') ? qs.slice(1) : qs);
-      isSearchUsers = (params.get('f') || '').toLowerCase() === 'user';
+      isSearchUsers = (new URLSearchParams(qs.startsWith('?') ? qs.slice(1) : qs).get('f') || '').toLowerCase() === 'user';
     } catch {
       isSearchUsers = /(?:^\?|&)f=user(?:&|$)/i.test(qs);
     }
   }
-
-  const isUserList = RE_USER_LIST.test(path) || isSearchUsers;
-  return { isSettings, isGrok, isChatPath, isSearch, isUserList };
+  return {
+    isSettings: RE_SETTINGS.test(path), isGrok: RE_GROK.test(path),
+    isChatPath: RE_CHAT.test(path), isSearch,
+    isUserList: RE_USER_LIST.test(path) || isSearchUsers
+  };
 }
+
+// CSS 前缀与规则构造器
+const LG = `:not(:has(main)):not(:has(aside)):not(main):not(main *):not(header):not(header *):not(aside):not(aside *):not(${DLG}):not(${DLG} *)`;
+const L_COL = `div:has(> div > div > div > nav)${LG}`;
+const L_STK = `div:has(> div > nav)${LG}`;
+const SB_B = DT('sidebarColumn'), SB = `${SB_B}:not(#layers *)`, PC = DT('primaryColumn');
+const T_ASIDE = `aside:not(main *):not(${SB_B} *):not(#layers *):not(${DLG} *)`;
+const NAV_SC = `nav:not(main nav):not(${DLG} *):not(.${TAG_LIST} *)`;
+const HR = 'header[role="banner"]';
+const NC = 'html:not(.xtb-chat-page)', NCL = 'html[data-xtb-theme="light"]:not(.xtb-chat-page)';
+const NA = 'html:not(.xtb-app-page):not(.xtb-chat-page)', NAG = `${NA}:not(.xtb-grok-page)`;
+const NS = `${NA}:not(.xtb-search-page)`, NG = 'html:not(.xtb-grok-page)', SP = 'html.xtb-settings-page';
+const APP = 'html.xtb-app-page', G_MAIN = 'html.xtb-grok-page:not(.xtb-app-page) main';
+const BM = `${NA} body > div:has(main)`;
+const HB = `${NC} ${HR}`, HBD = `${HB} > div`, HNV = `${HB} nav[role="navigation"]`;
+const NT_BTN = DT('SideNav_NewTweet_Button'), NT = `${HR} ${NT_BTN}`, SC = `${NC} #sidebar-compose-post`;
+const AC = `${HB} ${DT('SideNav_AccountSwitcher_Button')}`, LS = `${NC} ${L_STK}`, LSN = `${LS} nav`;
+const F = 'form[role="search"]', LB = '[role="listbox"]', TA = '[data-testid^="typeahead"]';
+const KS = `${F},${LB},${TA}`, VW40 = 'calc(100vw - 40px)', DUL = ' > div:has(ul)';
+const JC = 'justify-content:center', AI = 'align-items:center', DF = 'display:flex';
+const CTR = `${AI};${JC}`, FCOL = `${DF};flex-direction:column;${AI}`;
+const Z0 = 'margin:0;padding:0', MAUTO = 'flex:0 1 auto;margin:0 auto', MWN = 'max-width:none', W100 = 'width:100%;max-width:100%', R50 = 'border-radius:50%';
+
+const R = (sel, decls) => `${Array.isArray(sel) ? sel.join(',') : sel}{${decls.split(';').filter(Boolean).map((d) => `${d} !important;`).join('')}}`;
+const hide = (...sels) => R(sels, 'display:none');
+const pref = (p, sels) => sels.map((s) => `${p}${s}`).join(',');
+const wBox = (n) => `width:${n};min-width:${n};max-width:${n}`;
+const sq = (n) => `${wBox(n)};height:${n};padding:0`;
+const wPair = (e) => `width:${e};max-width:${e}`;
+const minW = (w, r) => wPair(`min(${w}px, calc(100vw - ${r}px))`);
+const media = (cond, rules) => `@media ${cond} {\n  ${rules.join('\n  ')}\n}`;
 
 export function buildMinimalCss(settings) {
   const s = loadMinimalSettings(settings);
-  const css = [];
-  const tw = normalizeTimelineWidth(s.timelineWidth);
-  const gw = 900;
-  const lw = 320;
-  const dw = 640;
+  const css = [], desktop = [];
+  const tw = s.timelineWidth, gw = 900, lw = 320, dw = 640, leftRes = s.iconOnlyNav ? 190 : 310;
+  const mainW = minW(tw, s.hideRightSidebar ? leftRes : leftRes + SB_RES);
+  const withSbW = wPair(`min(calc(${tw}px + ${SB_RES}px), calc(100vw - ${leftRes}px))`);
+  const appMain = R(`${APP} main`, `margin:0;width:100%;${MWN};flex:1 1 auto`);
+  const cp = (sfx = '') => `${SC}${sfx},${NC} ${NT}${sfx}`;
+  const cpl = (sfx = '') => `${NCL} #sidebar-compose-post${sfx},${NCL} ${NT}${sfx}`;
 
-  const LEFT_COL = 'div:has(> div > div > div > nav):not(:has(main)):not(:has(aside)):not(main):not(main *):not(header):not(header *):not(aside):not(aside *):not([role="dialog"]):not([role="dialog"] *)';
-  const LEFT_STICKY = 'div:has(> div > nav):not(:has(main)):not(:has(aside)):not(main):not(main *):not(header):not(header *):not(aside):not(aside *):not([role="dialog"]):not([role="dialog"] *)';
-  const TOP_ASIDE = 'aside:not(main *):not([data-testid="sidebarColumn"] *):not(#layers *):not([role="dialog"] *)';
-  const SB = '[data-testid="sidebarColumn"]:not(#layers *)';
-  const NAV_SCOPE = 'nav:not(main nav):not([role="dialog"] *):not(.xtb-settings-list *)';
-
-  const leftReserve = s.iconOnlyNav ? 190 : 310;
-  const mainWidthExpr = s.hideRightSidebar
-    ? `min(${tw}px, calc(100vw - ${leftReserve}px))`
-    : `min(${tw}px, calc(100vw - ${leftReserve + RIGHT_SIDEBAR_RESERVE}px))`;
-  const classicMainWithSidebarExpr = `min(calc(${tw}px + ${RIGHT_SIDEBAR_RESERVE}px), calc(100vw - ${leftReserve}px))`;
-
-  // 左侧导航与紧凑/宽栏布局：按视口断点保护，防止窄屏与分屏塌缩重叠
+  // 左侧导航与窄屏断点保护
   if (s.iconOnlyNav) {
-    css.push(`
-      @media (min-width: 700px) {
-        html:not(.xtb-chat-page) ${LEFT_STICKY} {
-          position: fixed !important;
-          left: 16px !important;
-          top: 0 !important; bottom: 0 !important;
-          width: 72px !important; min-width: 72px !important; max-width: 72px !important;
-          height: 100vh !important;
-          z-index: ${FIXED_NAV_Z} !important;
-          display: flex !important; flex-direction: column !important; align-items: center !important;
-          overflow-y: auto !important;
-          scrollbar-width: none !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY}::-webkit-scrollbar {
-          display: none !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_COL} {
-          width: 0 !important; min-width: 0 !important; max-width: 0 !important;
-          flex: 0 0 0 !important;
-          overflow: visible !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} > div {
-          width: 72px !important;
-          align-items: center !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} > div:first-child {
-          justify-content: center !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} > div:first-child a[href="/home"] {
-          margin-left: 0 !important;
-          margin-right: 0 !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav {
-          width: 72px !important; min-width: 72px !important; max-width: 72px !important;
-          display: flex !important; flex-direction: column !important; align-items: center !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav a,
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav button {
-          width: 48px !important; min-width: 48px !important; max-width: 48px !important;
-          height: 48px !important; padding: 0 !important;
-          justify-content: center !important; border-radius: 50% !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav a > span,
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav button > span {
-          justify-content: center !important; width: 48px !important; padding: 0 !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav a > span > span:nth-child(2),
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav button > span > span:nth-child(2) {
-          display: none !important;
-        }
-        html:not(.xtb-chat-page) #sidebar-compose-post,
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] {
-          width: 50px !important; min-width: 50px !important; max-width: 50px !important;
-          height: 50px !important; min-height: 50px !important; padding: 0 !important; border-radius: 50% !important;
-          background: transparent !important; background-color: transparent !important;
-          border: 0 !important; box-shadow: none !important;
-          color: #e7e9ea !important;
-          display: grid !important; place-items: center !important;
-          margin: 8px auto 0 !important;
-        }
-        html:not(.xtb-chat-page) #sidebar-compose-post:hover,
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:hover {
-          background-color: rgba(231, 233, 234, 0.1) !important;
-        }
-        html[data-xtb-theme="light"]:not(.xtb-chat-page) #sidebar-compose-post,
-        html[data-xtb-theme="light"]:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] {
-          color: #0f1419 !important;
-        }
-        html[data-xtb-theme="light"]:not(.xtb-chat-page) #sidebar-compose-post:hover,
-        html[data-xtb-theme="light"]:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:hover {
-          background-color: rgba(15, 20, 25, 0.1) !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] svg {
-          color: currentColor !important; fill: currentColor !important;
-        }
-        html:not(.xtb-chat-page) #sidebar-compose-post > span:first-child {
-          display: flex !important;
-          opacity: 1 !important;
-          align-items: center !important;
-          justify-content: center !important;
-          width: 24px !important;
-          height: 24px !important;
-        }
-        html:not(.xtb-chat-page) #sidebar-compose-post > span:nth-child(2),
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"] > div > span,
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:not(:has(svg)) > div {
-          display: none !important;
-        }
-        html:not(.xtb-chat-page) #sidebar-compose-post:not(:has(svg))::before,
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_NewTweet_Button"]:not(:has(svg))::before {
-          content: ''; display: block; width: 22px; height: 22px; background-color: currentColor;
-          -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7'/%3E%3Cpath d='M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z'/%3E%3C/svg%3E") center / contain no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7'/%3E%3Cpath d='M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z'/%3E%3C/svg%3E") center / contain no-repeat;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} button:has(img) {
-          width: 56px !important; min-width: 56px !important; max-width: 56px !important;
-          height: 56px !important; padding: 0 !important;
-          justify-content: center !important; border-radius: 50% !important;
-          margin: 0 auto !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} button:has(img) > span:nth-child(2) {
-          display: none !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] {
-          width: 0 !important; min-width: 0 !important; max-width: 0 !important;
-          flex: 0 0 0 !important;
-          overflow: visible !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] > div {
-          width: 0 !important; min-width: 0 !important;
-          margin: 0 !important; padding: 0 !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] > div > div {
-          position: fixed !important;
-          left: 16px !important; right: auto !important;
-          top: 0 !important; bottom: 0 !important;
-          width: 72px !important; min-width: 72px !important; max-width: 72px !important;
-          height: 100vh !important;
-          z-index: ${FIXED_NAV_Z} !important;
-          overflow-y: auto !important;
-          scrollbar-width: none !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] > div > div::-webkit-scrollbar {
-          display: none !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] > div > div > div {
-          width: 72px !important; min-width: 72px !important; max-width: 72px !important;
-          padding-left: 0 !important; padding-right: 0 !important;
-          align-items: center !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] > div > div > div > div {
-          width: 72px !important;
-          align-items: center !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] {
-          width: 72px !important; min-width: 72px !important; max-width: 72px !important;
-          align-items: center !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] > a,
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] > button {
-          width: auto !important;
-          align-items: center !important;
-          justify-content: center !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] > a > div > div:nth-child(2),
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] > button > div > div:nth-child(2) {
-          display: none !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav .xtb-nav,
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] > .xtb-nav {
-          display: flex !important;
-          width: 48px !important; min-width: 48px !important; max-width: 48px !important;
-          height: 48px !important; padding: 0 !important;
-          align-items: center !important; justify-content: center !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav .xtb-nav__inner,
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] > .xtb-nav .xtb-nav__inner {
-          padding: 10px !important;
-          gap: 0 !important;
-          justify-content: center !important;
-        }
-        html:not(.xtb-chat-page) ${LEFT_STICKY} nav .xtb-nav__label,
-        html:not(.xtb-chat-page) header[role="banner"] nav[role="navigation"] > .xtb-nav .xtb-nav__label {
-          display: none !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] div:has(> [data-testid="SideNav_NewTweet_Button"]) {
-          width: auto !important;
-          align-items: center !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"] {
-          width: 56px !important; min-width: 56px !important; max-width: 56px !important;
-          height: 56px !important; padding: 0 !important;
-          justify-content: center !important; align-items: center !important;
-          border-radius: 50% !important;
-          margin: 0 auto !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"] > div:nth-child(n+2) {
-          display: none !important;
-        }
-        html.xtb-app-page div:has(> main) {
-          margin-left: 96px !important;
-          width: calc(100% - 96px) !important;
-          max-width: none !important;
-          display: flex !important;
-          justify-content: flex-start !important;
-        }
-        html.xtb-app-page main {
-          margin: 0 !important;
-          width: 100% !important;
-          max-width: none !important;
-          flex: 1 1 auto !important;
-        }
-      }
-      @media (min-width: 700px) and (max-width: 1019px) {
-        html:not(.xtb-app-page):not(.xtb-chat-page) body > div:has(main) > div {
-          width: 100% !important;
-          justify-content: center !important;
-        }
-        html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page) main {
-          width: min(${tw}px, calc(100vw - 190px)) !important;
-          max-width: min(${tw}px, calc(100vw - 190px)) !important;
-          margin: 0 auto !important;
-        }
-        html.xtb-grok-page:not(.xtb-app-page) main {
-          width: min(${gw}px, calc(100vw - 190px)) !important;
-          max-width: min(${gw}px, calc(100vw - 190px)) !important;
-          margin: 0 auto !important;
-        }
-      }
-    `);
+    css.push(media('(min-width: 700px)', [
+      R([LS, `${HBD} > div`], `position:fixed;left:16px;right:auto;top:0;bottom:0;${wBox('72px')};height:100vh;z-index:${NAV_Z};overflow-y: auto;scrollbar-width: none`),
+      R(LS, FCOL),
+      hide(`${LS}::-webkit-scrollbar`, `${HBD} > div::-webkit-scrollbar`),
+      R([`${NC} ${L_COL}`, HB], `${wBox('0')};flex:0 0 0;overflow:visible`),
+      R([`${LS} > div`, `${HBD} > div > div > div`], `width:72px;${AI}`),
+      R(`${LS} > div:first-child`, JC),
+      R(`${LS} > div:first-child a[href="/home"]`, 'margin-left:0;margin-right:0'),
+      R(LSN, `${wBox('72px')};${FCOL}`),
+      R(pref(`${LSN} `, ['a', 'button']), `${sq('48px')};${JC};${R50}`),
+      R(pref(`${LSN} `, ['a > span', 'button > span']), `${JC};width:48px;padding:0`),
+      R(cp(), `${sq('50px')};min-height:50px;${R50};background:transparent;background-color:transparent;border:0;box-shadow:none;color:#e7e9ea;display:grid;place-items:center;margin:8px auto 0`),
+      R(cp(':hover'), 'background-color:rgba(231,233,234,0.1)'),
+      R(cpl(), 'color:#0f1419'),
+      R(cpl(':hover'), 'background-color:rgba(15,20,25,0.1)'),
+      R(`${NC} ${NT} svg`, 'color:currentColor;fill:currentColor'),
+      R(`${SC} > span:first-child`, `${DF};opacity:1;${CTR};width:24px;height:24px`),
+      `${cp(':not(:has(svg))::before')}{content:'';display:block;width:22px;height:22px;background-color:currentColor;-webkit-mask:${COMPOSE_MASK};mask:${COMPOSE_MASK};}`,
+      R([`${LS} button:has(img)`, AC], `${sq('56px')};${CTR};${R50};margin:0 auto`),
+      R(HBD, `width:0;min-width:0;${Z0}`),
+      R(`${HBD} > div > div`, `${wBox('72px')};padding-left:0;padding-right:0;${AI}`),
+      R(HNV, `${wBox('72px')};${AI}`),
+      R(pref(`${HNV} > `, ['a', 'button']), `width:auto;${CTR}`),
+      R([`${LSN} .xtb-nav`, `${HNV} > .xtb-nav`], `${DF};${sq('48px')};${CTR}`),
+      R([`${LSN} .xtb-nav__inner`, `${HNV} > .xtb-nav .xtb-nav__inner`], `padding:10px;gap:0;${JC}`),
+      R(`${HB} div:has(> ${NT_BTN})`, `width:auto;${AI}`),
+      hide(
+        pref(`${LS} `, ['nav a > span > span:nth-child(2)', 'nav button > span > span:nth-child(2)', 'button:has(img) > span:nth-child(2)', 'nav .xtb-nav__label']),
+        `${SC} > span:nth-child(2)`, `${NC} ${NT} > div > span`, `${NC} ${NT}:not(:has(svg)) > div`,
+        `${AC} > div:nth-child(n+2)`,
+        pref(`${HNV} > `, ['a > div > div:nth-child(2)', 'button > div > div:nth-child(2)', '.xtb-nav .xtb-nav__label'])
+      ),
+      R(`${APP} div:has(> main)`, `margin-left:96px;width:calc(100% - 96px);${MWN};${DF};justify-content:flex-start`),
+      appMain
+    ]));
+    css.push(media('(min-width: 700px) and (max-width: 1019px)', [
+      R(`${BM} > div`, `width:100%;${JC}`),
+      R(`${NAG} main`, `${minW(tw, 190)};margin:0 auto`),
+      R(G_MAIN, `${minW(gw, 190)};margin:0 auto`)
+    ]));
   } else {
-    css.push(`
-      @media (min-width: 1020px) {
-        html:not(.xtb-chat-page) header[role="banner"] {
-          flex: 0 0 auto !important;
-        }
-        html:not(.xtb-chat-page) header[role="banner"] > div {
-          margin-left: 0 !important;
-        }
-        html:not(.xtb-app-page):not(.xtb-chat-page) div:has(> header[role="banner"]):has(> main) {
-          justify-content: center !important;
-        }
-        html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page) header[role="banner"] + main {
-          margin: 0 !important;
-        }
-        html.xtb-app-page div:has(> main) {
-          width: 100% !important;
-          max-width: none !important;
-          display: flex !important;
-          justify-content: flex-start !important;
-        }
-        html.xtb-app-page main {
-          margin: 0 !important;
-          width: 100% !important;
-          max-width: none !important;
-          flex: 1 1 auto !important;
-        }
-      }
-    `);
+    desktop.push(
+      R(HB, 'flex:0 0 auto'),
+      R(HBD, 'margin-left:0'),
+      R(`${NA} div:has(> ${HR}):has(> main)`, JC),
+      R(`${NAG} ${HR} + main`, 'margin:0'),
+      R(`${APP} div:has(> main)`, `width:100%;${MWN};${DF};justify-content:flex-start`),
+      appMain
+    );
   }
 
-  // 主栏宽、Grok 宽栏与右栏留白（桌面宽屏断点 >= 1020px）
-  css.push(`
-    @media (min-width: 1020px) {
-      html:not(.xtb-app-page):not(.xtb-chat-page) body > div:has(main) {
-        max-width: none !important;
-        width: 100% !important;
-      }
-      html:not(.xtb-app-page):not(.xtb-chat-page) body > div:has(main) > div {
-        width: 100% !important;
-        justify-content: center !important;
-      }
-      html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page) main {
-        width: ${mainWidthExpr} !important;
-        max-width: ${mainWidthExpr} !important;
-        flex: 0 1 auto !important;
-        margin: 0 auto !important;
-      }
-      ${!s.hideRightSidebar ? `
-      html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page) main:has(${SB}) {
-        width: ${classicMainWithSidebarExpr} !important;
-        max-width: ${classicMainWithSidebarExpr} !important;
-      }
-      html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page) main:has(${SB}) [data-testid="primaryColumn"] {
-        width: min(${tw}px, calc(100% - ${RIGHT_SIDEBAR_RESERVE}px)) !important;
-        max-width: min(${tw}px, calc(100% - ${RIGHT_SIDEBAR_RESERVE}px)) !important;
-      }
-      html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page) main:has(${SB}) ${SB} {
-        margin-left: 24px !important;
-        margin-right: 0 !important;
-      }
-      ` : `
-      html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page):not(.xtb-search-page) main [data-testid="primaryColumn"] {
-        width: 100% !important;
-        max-width: 100% !important;
-      }
-      html.xtb-search-page:not(.xtb-app-page):not(.xtb-chat-page) main:has(${SB}) {
-        width: ${classicMainWithSidebarExpr} !important;
-        max-width: ${classicMainWithSidebarExpr} !important;
-      }
-      html.xtb-search-page:not(.xtb-app-page):not(.xtb-chat-page) main:has(${SB}) [data-testid="primaryColumn"] {
-        width: min(${tw}px, calc(100% - ${RIGHT_SIDEBAR_RESERVE}px)) !important;
-        max-width: min(${tw}px, calc(100% - ${RIGHT_SIDEBAR_RESERVE}px)) !important;
-      }
-      `}
-      html:not(.xtb-app-page):not(.xtb-grok-page):not(.xtb-chat-page) main [data-testid="primaryColumn"] > div > div:has(section) {
-        width: 100% !important;
-        max-width: 100% !important;
-      }
-      html.xtb-grok-page:not(.xtb-app-page) main {
-        width: min(${gw}px, calc(100vw - ${leftReserve}px)) !important;
-        max-width: min(${gw}px, calc(100vw - ${leftReserve}px)) !important;
-        flex: 0 1 auto !important;
-        margin: 0 auto !important;
-      }
-      html:not(.xtb-app-page):not(.xtb-chat-page) main > div,
-      html:not(.xtb-app-page):not(.xtb-chat-page) main > div > div,
-      html:not(.xtb-app-page):not(.xtb-chat-page) main > div > div > div:has(> [data-testid="primaryColumn"]),
-      html:not(.xtb-app-page):not(.xtb-chat-page) main section > div:has(> ul),
-      html:not(.xtb-app-page):not(.xtb-chat-page) main section > div:has(ul),
-      html:not(.xtb-app-page):not(.xtb-chat-page) main section > div:has(ul) > div:has(ul),
-      html:not(.xtb-app-page):not(.xtb-chat-page) main section > div:has(ul) > div:has(ul) > div:has(ul) {
-        width: 100% !important;
-        max-width: 100% !important;
-      }
-      html:not(.xtb-app-page):not(.xtb-chat-page) main > div > div,
-      html:not(.xtb-app-page):not(.xtb-chat-page) main section,
-      html:not(.xtb-app-page):not(.xtb-chat-page) main header,
-      html:not(.xtb-app-page):not(.xtb-chat-page) main ul,
-      html:not(.xtb-app-page):not(.xtb-chat-page) main li,
-      html:not(.xtb-app-page):not(.xtb-chat-page) main article {
-        max-width: 100% !important;
-      }
-    }
-  `);
+  // 主栏宽、Grok 宽栏与右栏留白（>= 1020px）
+  const sbMain = s.hideRightSidebar ? 'html.xtb-search-page:not(.xtb-app-page):not(.xtb-chat-page)' : NAG;
+  desktop.push(
+    R(BM, `${MWN};width:100%`),
+    R(`${BM} > div`, `width:100%;${JC}`),
+    R(`${NAG} main`, `${mainW};${MAUTO}`),
+    R(`${sbMain} main:has(${SB})`, withSbW),
+    R(`${sbMain} main:has(${SB}) ${PC}`, wPair(`min(${tw}px, calc(100% - ${SB_RES}px))`)),
+    s.hideRightSidebar
+      ? R(`${NAG}:not(.xtb-search-page) main ${PC}`, W100)
+      : R(`${NAG} main:has(${SB}) ${SB}`, 'margin-left:24px;margin-right:0'),
+    R([`${NAG} main ${PC} > div > div:has(section)`, pref(`${NA} main `, [
+      '> div', '> div > div', `> div > div > div:has(> ${PC})`,
+      'section > div:has(> ul)', `section${DUL}`, `section${DUL}${DUL}`, `section${DUL}${DUL}${DUL}`
+    ])], W100),
+    R(G_MAIN, `${minW(gw, leftRes)};${MAUTO}`),
+    R(pref(`${NA} main `, ['> div > div', 'section', 'header', 'ul', 'li', 'article']), 'max-width:100%')
+  );
 
-  // 精简右侧栏（桌面宽屏断点 >= 1020px；搜索页保留筛选器；展开放行 typeahead）
+  // 精简右侧栏（搜索页保留筛选器；放行 typeahead；排除关闭态 .xtb-modal）
   if (s.hideRightSidebar) {
-    const HIDE_SB_PREFIX = 'html:not(.xtb-app-page):not(.xtb-chat-page):not(.xtb-search-page)';
-    css.push(`
-      @media (min-width: 1020px) {
-        ${HIDE_SB_PREFIX} div:has(> main) {
-          display: flex !important;
-          justify-content: center !important;
-          width: 100% !important;
-        }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} section,
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} nav,
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} > div > div:not(:has(form[role="search"], [role="listbox"], [data-testid^="typeahead"])),
-        ${HIDE_SB_PREFIX} ${SB}:not(:has(form[role="search"])),
-        ${HIDE_SB_PREFIX} ${SB} section:not(:has(form[role="search"], [role="listbox"], [data-testid^="typeahead"])),
-        ${HIDE_SB_PREFIX} ${SB} aside,
-        ${HIDE_SB_PREFIX} ${SB} nav,
-        ${HIDE_SB_PREFIX} ${SB} :is(div, section, aside, nav):has(form[role="search"]):not(form[role="search"]):not(form[role="search"] *) > *:not(:has(form[role="search"], [role="listbox"], [data-testid^="typeahead"])):not(form[role="search"]):not([role="listbox"]):not([data-testid^="typeahead"]) {
-          display: none !important;
-        }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE},
-        ${HIDE_SB_PREFIX} ${SB}:has(form[role="search"]) {
-          display: block !important;
-          position: fixed !important;
-          right: 20px !important; left: auto !important; top: 9px !important;
-          width: ${SEARCH_NARROW}px !important; min-width: 0 !important; max-width: calc(100vw - 40px) !important;
-          height: 40px !important; min-height: 40px !important;
-          margin: 0 !important; padding: 0 !important;
-          overflow: visible !important; pointer-events: none !important; z-index: ${FIXED_NAV_Z} !important;
-          background: transparent !important; border: none !important; box-shadow: none !important;
-          transition: width 0.22s cubic-bezier(.2, .8, .2, 1) 0.12s !important;
-        }
-        html:has([role="dialog"][aria-modal="true"]:not(.xtb-modal), .xtb-overlay.is-open) ${TOP_ASIDE},
-        html:has([role="dialog"][aria-modal="true"]:not(.xtb-modal), .xtb-overlay.is-open) ${SB},
-        html:has([role="dialog"]:not(.xtb-modal) a[href^="/settings"]) ${TOP_ASIDE} {
-          opacity: 0 !important;
-          visibility: hidden !important;
-          pointer-events: none !important;
-        }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE}:focus-within,
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE}:has(form[role="search"] input:not(:placeholder-shown)),
-        ${HIDE_SB_PREFIX} ${SB}:has(form[role="search"]):focus-within,
-        ${HIDE_SB_PREFIX} ${SB}:has(form[role="search"] input:not(:placeholder-shown)) {
-          width: min(${SEARCH_WIDE}px, calc(100vw - 40px)) !important;
-          max-width: calc(100vw - 40px) !important;
-          transition-delay: 0s !important;
-        }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} > div,
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} > div > div:has(form[role="search"]),
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} div:has(form[role="search"]),
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} form[role="search"],
-        ${HIDE_SB_PREFIX} ${SB} div:has(form[role="search"]),
-        ${HIDE_SB_PREFIX} ${SB} form[role="search"] {
-          display: block !important;
-          width: 100% !important; min-width: 0 !important; max-width: 100% !important;
-          height: auto !important; min-height: 38px !important;
-          margin: 0 !important; padding: 0 !important;
-          position: relative !important; top: auto !important; bottom: auto !important; left: auto !important; right: auto !important;
-          transform: none !important; box-sizing: border-box !important;
-          visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;
-        }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} form[role="search"] *,
-        ${HIDE_SB_PREFIX} ${SB} form[role="search"] * {
-          min-width: 0 !important; max-width: 100% !important;
-        }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} form[role="search"],
-        ${HIDE_SB_PREFIX} ${SB} form[role="search"] { height: 38px !important; }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} form[role="search"] input,
-        ${HIDE_SB_PREFIX} ${SB} form[role="search"] input { font-size: 13px !important; }
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} [role="listbox"],
-        ${HIDE_SB_PREFIX} ${TOP_ASIDE} [data-testid^="typeahead"],
-        ${HIDE_SB_PREFIX} ${SB} [role="listbox"],
-        ${HIDE_SB_PREFIX} ${SB} [data-testid^="typeahead"] {
-          pointer-events: auto !important;
-          max-width: calc(100vw - 40px) !important;
-        }
-      }
-    `);
+    const A = `${NS} ${T_ASIDE}`, B = `${NS} ${SB}`, BF = `${B}:has(${F})`;
+    const FI = `${F} input:not(:placeholder-shown)`, pair = (sfx) => `${A}${sfx},${B}${sfx}`;
+    const mask = `html:has(${DLG}[aria-modal="true"]:not(.xtb-modal), .xtb-overlay.is-open)`;
+    desktop.push(
+      R(`${NS} div:has(> main)`, `${DF};${JC};width:100%`),
+      hide(
+        pref(`${A} `, ['section', 'nav', `> div > div:not(:has(${KS}))`]),
+        `${B}:not(:has(${F}))`,
+        pref(`${B} `, [`section:not(:has(${KS}))`, 'aside', 'nav', `:is(div,section,aside,nav):has(${F}):not(${F}):not(${F} *) > *:not(:has(${KS})):not(${F}):not(${LB}):not(${TA})`])
+      ),
+      R([A, BF],
+        `display:block;position:fixed;right:20px;left:auto;top:9px;width:${SRCH_N}px;min-width:0;max-width:${VW40};height:40px;min-height:40px;${Z0};overflow:visible;pointer-events:none;z-index:${NAV_Z};background:transparent;border:none;box-shadow:none;transition:width 0.22s cubic-bezier(.2,.8,.2,1) 0.12s`),
+      R([`${mask} ${T_ASIDE}`, `${mask} ${SB}`, `html:has(${DLG}:not(.xtb-modal) ${SET_LINK}) ${T_ASIDE}`],
+        'opacity:0;visibility:hidden;pointer-events:none'),
+      R([`${A}:focus-within`, `${BF}:focus-within`, pair(`:has(${FI})`)],
+        `width:min(${SRCH_W}px, ${VW40});max-width:${VW40};transition-delay:0s`),
+      R([pref(`${A} `, ['> div', `> div > div:has(${F})`]), pair(` div:has(${F})`), pair(` ${F}`)],
+        `display:block;${W100};min-width:0;height:auto;min-height:38px;${Z0};position:relative;inset:auto;transform:none;box-sizing:border-box;visibility:visible;opacity:1;pointer-events:auto`),
+      R(pair(` ${F} *`), 'min-width:0;max-width:100%'),
+      R(pair(` ${F}`), 'height:38px'),
+      R(pair(` ${F} input`), 'font-size:13px'),
+      R([pair(` ${LB}`), pair(` ${TA}`)], `pointer-events:auto;max-width:${VW40}`)
+    );
   }
+  css.push(media('(min-width: 1020px)', desktop));
 
-  // 设置页紧凑双栏（断点 >= 900px + 全局主题变量分割线）
+  // 设置页紧凑双栏（>= 900px）
   if (s.compactSettings) {
-    css.push(`
-      @media (min-width: 900px) {
-        html.xtb-settings-page .${TAG_ROW} {
-          justify-content: center !important;
-          gap: 0 !important;
-          column-gap: 0 !important;
-        }
-        html.xtb-settings-page .${TAG_LIST} {
-          flex: 0 0 ${lw}px !important;
-          width: ${lw}px !important;
-          min-width: ${lw}px !important;
-          max-width: ${lw}px !important;
-          margin: 0 !important;
-          border-right: 1px solid var(--xtb-line, rgba(113, 118, 123, .35)) !important;
-        }
-        html.xtb-settings-page .${TAG_LIST} > div,
-        html.xtb-settings-page .${TAG_LIST} section {
-          max-width: 100% !important;
-        }
-        html.xtb-settings-page .${TAG_DETAIL} {
-          flex: 0 1 ${dw}px !important;
-          width: ${dw}px !important;
-          min-width: 0 !important;
-          max-width: ${dw}px !important;
-          margin: 0 !important;
-        }
-        html.xtb-settings-page .${TAG_ROW} > * { min-width: 240px !important; }
-        html.xtb-settings-page .${TAG_ROW} > .${TAG_DETAIL} { min-width: 0 !important; }
-      }
-    `);
+    css.push(media('(min-width: 900px)', [
+      R(`${SP} .${TAG_ROW}`, `${JC};gap:0;column-gap:0`),
+      R(`${SP} .${TAG_LIST}`, `flex:0 0 ${lw}px;${wBox(`${lw}px`)};margin:0;border-right:1px solid var(--xtb-line, rgba(113, 118, 123, .35))`),
+      R(pref(`${SP} .${TAG_LIST} `, ['> div', 'section']), 'max-width:100%'),
+      R(`${SP} .${TAG_DETAIL}`, `flex:0 1 ${dw}px;width:${dw}px;min-width:0;max-width:${dw}px;margin:0`),
+      R(`${SP} .${TAG_ROW} > *`, 'min-width:240px'),
+      R(`${SP} .${TAG_ROW} > .${TAG_DETAIL}`, 'min-width:0')
+    ]));
   }
 
-  // 推文主操作栏拉宽（仅限定含 reply/like/unlike 的主底栏，不拉散投票与卡片按钮组）
-  css.push(`
-    article div[role="group"]:has([data-testid="reply"], [data-testid="like"], [data-testid="unlike"]) {
-      max-width: 100% !important;
-      width: 100% !important;
-      justify-content: space-between !important;
-    }
-    article div[role="group"]:has([data-testid="reply"], [data-testid="like"], [data-testid="unlike"]) > div {
-      max-width: none !important;
-    }
-  `);
+  // 推文主操作栏拉宽（仅限主底栏）
+  const actBar = `article div[role="group"]:has(${DT('reply')}, ${DT('like')}, ${DT('unlike')})`;
+  css.push(R(actBar, `${W100};justify-content:space-between`), R(`${actBar} > div`, MWN));
 
   if (s.hideTopicsSuggestions) {
-    css.push(`
-      html:not(.xtb-userlist-page):not(.xtb-search-page) [data-testid="TopicsModule"] {
-        display: none !important;
-      }
-      html:not(.xtb-chat-page):not(.xtb-userlist-page):not(.xtb-search-page) [data-testid="sidebarColumn"]:not(#layers *) article:has([data-testid="UserCell"]),
-      html:not(.xtb-chat-page):not(.xtb-userlist-page):not(.xtb-search-page) [data-testid="primaryColumn"]:not(#layers *) article:has([data-testid="UserCell"]):not(:has([data-testid="tweetText"])):not(:has(time)) {
-        display: none !important;
-      }
-    `);
+    const nu = 'html:not(.xtb-chat-page):not(.xtb-userlist-page):not(.xtb-search-page)', uc = DT('UserCell');
+    css.push(hide(
+      `html:not(.xtb-userlist-page):not(.xtb-search-page) ${DT('TopicsModule')}`,
+      `${nu} ${SB} article:has(${uc})`,
+      `${nu} ${PC}:not(#layers *) article:has(${uc}):not(:has(${DT('tweetText')})):not(:has(time))`
+    ));
   }
-
   if (s.hideViewCount) {
-    css.push(`
-      article [role="group"]:not(:has([role="dialog"], [aria-modal="true"])) > div:has(a[href*="/analytics"]),
-      article [role="group"] a[href*="/analytics"] {
-        display: none !important;
-      }
-    `);
+    css.push(hide(pref('article [role="group"]', [`:not(:has(${DLG},[aria-modal="true"])) > div:has(a[href*="/analytics"])`, ' a[href*="/analytics"]'])));
   }
-
   if (s.hideGrok) {
-    css.push(`
-      html:not(.xtb-grok-page) a[href="/i/grok"],
-      html:not(.xtb-grok-page) [data-testid="GrokDrawer"],
-      html:not(.xtb-grok-page) [aria-label="Grok"]:not([data-testid*="follow"]):not([data-testid="UserCell"] *),
-      html:not(.xtb-grok-page) button[aria-label*="Grok"]:not([data-testid*="follow"]):not([data-testid="UserCell"] *):not([aria-label*="Follow" i]):not([aria-label*="关注"]):not([aria-label*="追蹤"]) {
-        display: none !important;
-      }
-    `);
+    const gf = `:not([data-testid*="follow"]):not(${DT('UserCell')} *)`;
+    css.push(hide(pref(`${NG} `, [
+      'a[href="/i/grok"]', DT('GrokDrawer'), `[aria-label="Grok"]${gf}`,
+      `button[aria-label*="Grok"]${gf}:not([aria-label*="Follow" i]):not([aria-label*="关注"]):not([aria-label*="追蹤"])`
+    ])));
   }
+  const navHides = [
+    s.hidePremium && ['[href*="premium_sign_up"]', '[href^="/i/premium"]', '[href^="/premium"]'],
+    s.hideCalls && ['[href^="/i/call"]'],
+    s.hideCreatorStudio && ['[href*="/creators"]']
+  ].filter(Boolean).flat();
+  if (navHides.length) css.push(hide(pref(`${NAV_SC} a:not(.xtb-nav)`, navHides)));
 
-  if (s.hidePremium) {
-    css.push(`
-      ${NAV_SCOPE} a:not(.xtb-nav)[href*="premium_sign_up"],
-      ${NAV_SCOPE} a:not(.xtb-nav)[href^="/i/premium"],
-      ${NAV_SCOPE} a:not(.xtb-nav)[href^="/premium"] {
-        display: none !important;
-      }
-    `);
-  }
-  if (s.hideCalls) {
-    css.push(`${NAV_SCOPE} a:not(.xtb-nav)[href^="/i/call"] { display: none !important; }`);
-  }
-  if (s.hideCreatorStudio) {
-    css.push(`${NAV_SCOPE} a:not(.xtb-nav)[href*="/creators"] { display: none !important; }`);
-  }
-
-  // JS 兜底隐藏导航项使用属性选择器，绝不写入行内 style，且绝不误隐藏 .xtb-nav
-  css.push(`[${NAV_HIDE_ATTR}]:not(.xtb-nav) { display: none !important; }`);
-
+  // JS 兜底隐藏导航项，绝不误伤 .xtb-nav
+  css.push(hide(`[${NAV_ATTR}]:not(.xtb-nav)`));
   return css.join('\n');
 }
 
 export function createMinimalModule() {
   let enabled = resolveMinimalEnabled(storage);
   let settings = loadMinimalSettings(storage.get(STORAGE_KEYS.MINIMAL_SETTINGS, null));
-  let lastTagged = null;
-  let observer = null;
-  let unsubRouter = null;
-  let scheduledRaf = 0;
-  let resizeRaf = 0;
-  let settingsModalRaf = 0;
-  let ownPaneNodes = [];
+  let lastTagged = null, observer = null, bound = false, paneNodes = [];
 
+  const scope = createScope(), obsScope = createScope();
   // 签名缓存防 React 虚拟列表复用误判：缓存值为 "<0|1>:<sig>"
-  const promotedSigCache = new WeakMap();
+  const sigCache = new WeakMap();
 
-  function saveSettings() {
-    storage.setJson(STORAGE_KEYS.MINIMAL_SETTINGS, settings);
-  }
+  const rafGate = (sc, fn) => {
+    let off = null;
+    return {
+      go: () => { if (!off && typeof requestAnimationFrame === 'function') off = sc.raf(() => { off = null; fn(); }); },
+      stop: () => { const c = off; off = null; c?.(); }
+    };
+  };
 
-  function applyCSS() {
-    injectStyle(STYLE_ID, enabled ? buildMinimalCss(settings) : '');
-  }
+  const bodyDoc = () => { const d = getDoc(); return d?.body ? d : null; };
+  const rect = (n) => n.getBoundingClientRect();
+  const qa = (sel, root = getDoc()) => (root ? root.querySelectorAll(sel) : []);
+  const hasCls = (n, c) => Boolean(n?.classList?.contains(c));
+  const applyCSS = () => injectStyle(STYLE_ID, enabled ? buildMinimalCss(settings) : '');
+  const stripTags = (n) => n?.classList?.remove(TAG_ROW, TAG_LIST, TAG_DETAIL);
+  const hasAllTags = (t) => Boolean(t && hasCls(t.row, TAG_ROW) && hasCls(t.list, TAG_LIST) && hasCls(t.detail, TAG_DETAIL));
+  const rmCls = (cls) => qa(`.${cls}`).forEach((n) => n.classList.remove(cls));
+  const syncActive = (doc, cls, active) => qa(`.${cls}`, doc).forEach((n) => { if (!active.has(n)) n.classList.remove(cls); });
+  const restoreNavHide = (tag) => qa(tag ? `[${NAV_ATTR}="${tag}"]` : `[${NAV_ATTR}]`).forEach((n) => n.removeAttribute(NAV_ATTR));
 
-  function stripTagClasses(el) {
-    if (!el || !el.classList) return;
-    el.classList.remove(TAG_ROW, TAG_LIST, TAG_DETAIL);
-  }
-
-  function clearSettingsTags() {
-    if (typeof document === 'undefined') return;
-    const list = document.querySelectorAll(`.${TAG_ROW}, .${TAG_LIST}, .${TAG_DETAIL}`);
-    for (let i = 0; i < list.length; i++) stripTagClasses(list[i]);
-    if (lastTagged) {
-      stripTagClasses(lastTagged.row);
-      stripTagClasses(lastTagged.list);
-      stripTagClasses(lastTagged.detail);
-      lastTagged = null;
-    }
-  }
-
-  function findVisibleSettingsAnchor(main) {
-    const links = main.querySelectorAll('a[href^="/settings"]');
-    const n = Math.min(links.length, 40);
-    for (let i = 0; i < n; i++) {
-      const a = links[i];
-      if (!a.isConnected) continue;
-      const r = a.getBoundingClientRect();
-      if (r.width > 2 && r.height > 2) return a;
-    }
-    return null;
+  function clearTags() {
+    qa(`.${TAG_ROW},.${TAG_LIST},.${TAG_DETAIL}`).forEach(stripTags);
+    if (lastTagged) { Object.values(lastTagged).forEach(stripTags); lastTagged = null; }
   }
 
   function findSettingsRow(main, anchor) {
-    const mainRect = main.getBoundingClientRect();
-    const mainW = mainRect.width || window.innerWidth;
-
-    let row = anchor.parentElement;
-    for (let depth = 0; row && row !== main && depth < 16; depth++, row = row.parentElement) {
+    const win = getWin(), mainW = rect(main).width || win.innerWidth;
+    for (let d = 0, row = anchor.parentElement; row && row !== main && d < 16; d++, row = row.parentElement) {
       const kids = row.children;
       if (kids.length < 2 || kids.length > 4) continue;
-
-      const cs = window.getComputedStyle(row);
-      if (cs.display !== 'flex' || cs.flexDirection !== 'row') continue;
-
-      const rr = row.getBoundingClientRect();
-      if (rr.width < 720 || rr.height < 240) continue;
-      if (rr.width < mainW * 0.55) continue;
-
-      let first = null;
-      let second = null;
-      for (let i = 0; i < kids.length; i++) {
-        const rk = kids[i].getBoundingClientRect();
-        if (rk.width < 200 || rk.height < 120) continue;
-        if (!first) first = kids[i];
-        else { second = kids[i]; break; }
-      }
-      if (!first || !second) continue;
-
-      let list = null;
-      let detail = null;
-      if (first.contains(anchor)) { list = first; detail = second; }
-      else if (second.contains(anchor)) { list = second; detail = first; }
-      else continue;
-
-      if (list.querySelectorAll('a[href^="/settings"]').length < 3) continue;
-      if (Math.abs(first.getBoundingClientRect().top - second.getBoundingClientRect().top) > 160) continue;
-
-      return { row, list, detail };
+      const cs = win.getComputedStyle(row), rr = rect(row);
+      if (cs.display !== 'flex' || cs.flexDirection !== 'row' || rr.width < 720 || rr.height < 240 || rr.width < mainW * 0.55) continue;
+      const big = [...kids].filter((k) => { const rk = rect(k); return rk.width >= 200 && rk.height >= 120; });
+      if (big.length < 2) continue;
+      const [a, b] = big;
+      const list = a.contains(anchor) ? a : b.contains(anchor) ? b : null;
+      const detail = list === a ? b : a;
+      if (list && qa(SET_LINK, list).length >= 3 && Math.abs(rect(a).top - rect(b).top) <= 160) return { row, list, detail };
     }
     return null;
   }
 
-  function applySettingsTags(found) {
-    if (
-      found.row.classList.contains(TAG_ROW) &&
-      found.list.classList.contains(TAG_LIST) &&
-      found.detail.classList.contains(TAG_DETAIL)
-    ) {
-      lastTagged = found;
-      return;
-    }
-    clearSettingsTags();
-    found.row.classList.add(TAG_ROW);
-    found.list.classList.add(TAG_LIST);
-    found.detail.classList.add(TAG_DETAIL);
-    lastTagged = found;
-  }
-
   function tagSettingsLayout() {
-    if (typeof document === 'undefined' || typeof window === 'undefined') return;
-    const root = document.documentElement;
-    const active = enabled && settings.compactSettings &&
-      window.innerWidth >= 900 &&
-      root && root.classList.contains('xtb-settings-page');
-    if (!active) {
-      clearSettingsTags();
-      return;
-    }
-
-    const main = document.querySelector('main, main[role="main"]');
+    const doc = getDoc(), win = getWin();
+    if (!doc || !win) return;
+    if (!(enabled && settings.compactSettings && win.innerWidth >= 900 && hasCls(doc.documentElement, 'xtb-settings-page'))) return clearTags();
+    const main = doc.querySelector('main,main[role="main"]');
     if (!main) return;
 
-    if (
-      lastTagged && lastTagged.row && lastTagged.row.isConnected &&
-      lastTagged.list && lastTagged.list.isConnected &&
-      lastTagged.detail && lastTagged.detail.isConnected &&
-      lastTagged.row.classList.contains(TAG_ROW) &&
-      lastTagged.list.classList.contains(TAG_LIST) &&
-      lastTagged.detail.classList.contains(TAG_DETAIL)
-    ) {
-      const rr = lastTagged.row.getBoundingClientRect();
-      if (rr.width >= 720 && rr.height >= 200 && lastTagged.list.querySelector('a[href^="/settings"]')) {
+    const lt = lastTagged;
+    if (lt && [lt.row, lt.list, lt.detail].every((n) => n?.isConnected) && hasAllTags(lt)) {
+      const rr = rect(lt.row);
+      if (rr.width >= 720 && rr.height >= 200 && lt.list.querySelector(SET_LINK)) return;
+    }
+    if (lt?.row?.isConnected && hasCls(lt.row, TAG_ROW) && rect(lt.row).width >= 720 && lt.row.children.length >= 2) {
+      const vis = [...lt.row.children].filter((k) => { const rk = rect(k); return rk.width > 0 || rk.height > 0; });
+      const listEl = vis.find((k) => k.querySelector(SET_LINK));
+      const detailEl = vis.find((k) => !k.querySelector(SET_LINK));
+      if (listEl && detailEl && listEl !== detailEl) {
+        for (const k of lt.row.children) k.classList.remove(TAG_LIST, TAG_DETAIL);
+        listEl.classList.add(TAG_LIST);
+        detailEl.classList.add(TAG_DETAIL);
+        lastTagged = { row: lt.row, list: listEl, detail: detailEl };
         return;
       }
     }
 
-    if (lastTagged && lastTagged.row && lastTagged.row.isConnected && lastTagged.row.classList.contains(TAG_ROW)) {
-      const row = lastTagged.row;
-      const rr = row.getBoundingClientRect();
-      if (rr.width >= 720) {
-        const kids = row.children;
-        if (kids.length >= 2) {
-          let listEl = null;
-          let detailEl = null;
-          for (let i = 0; i < kids.length; i++) {
-            const k = kids[i];
-            const rk = k.getBoundingClientRect();
-            if (rk.width <= 0 && rk.height <= 0) continue;
-            if (k.querySelector('a[href^="/settings"]')) listEl = listEl || k;
-            else detailEl = detailEl || k;
-          }
-          if (listEl && detailEl && listEl !== detailEl) {
-            for (let i = 0; i < kids.length; i++) {
-              kids[i].classList.remove(TAG_LIST, TAG_DETAIL);
-            }
-            listEl.classList.add(TAG_LIST);
-            detailEl.classList.add(TAG_DETAIL);
-            lastTagged = { row, list: listEl, detail: detailEl };
-            return;
-          }
-        }
-      }
+    const anchor = [...qa(SET_LINK, main)].slice(0, 40).find((a) => {
+      const r = a.isConnected ? rect(a) : null;
+      return r && r.width > 2 && r.height > 2;
+    });
+    const found = anchor ? findSettingsRow(main, anchor) : null;
+    if (!found) return clearTags();
+    if (!hasAllTags(found)) {
+      clearTags();
+      found.row.classList.add(TAG_ROW);
+      found.list.classList.add(TAG_LIST);
+      found.detail.classList.add(TAG_DETAIL);
     }
-
-    const anchor = findVisibleSettingsAnchor(main);
-    if (!anchor) {
-      clearSettingsTags();
-      return;
-    }
-
-    const found = findSettingsRow(main, anchor);
-    if (found) applySettingsTags(found);
-    else clearSettingsTags();
+    lastTagged = found;
   }
 
   function hasXchatEmbed() {
-    if (typeof document === 'undefined' || !document.body) return false;
-    const embed = document.querySelector('main [data-testid="xchatEmbedRoot"]');
-    if (!embed || embed.closest('#layers, [role="dialog"]')) return false;
-    const r = embed.getBoundingClientRect();
+    const embed = bodyDoc()?.querySelector(`main ${DT('xchatEmbedRoot')}`);
+    if (!embed || embed.closest(`#layers,${DLG}`)) return false;
+    const r = rect(embed);
     return r.width > 400 && r.height > 300;
   }
 
-  function clearHtmlStateClasses() {
-    if (typeof document === 'undefined' || !document.documentElement) return;
-    document.documentElement.classList.remove(...HTML_STATE_CLASSES);
-  }
-
-  function cancelSettingsModalRaf() {
-    if (settingsModalRaf && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(settingsModalRaf);
-    }
-    settingsModalRaf = 0;
-  }
+  const modalRaf = rafGate(scope, () => syncPageType({ fromDeferred: true }));
+  const resizeRaf = rafGate(scope, () => { if (enabled) tagSettingsLayout(); });
+  const mutRaf = rafGate(obsScope, () => { if (enabled) { syncPageType(); runHides(); } });
 
   function syncPageType(opts = {}) {
-    if (typeof document === 'undefined' || typeof window === 'undefined') return;
-    const root = document.documentElement;
-    if (!root) return;
+    const doc = getDoc(), win = getWin(), root = doc?.documentElement;
+    if (!root || !win) return;
+    if (!enabled) { modalRaf.stop(); root.classList.remove(...STATE_CLS); clearTags(); return; }
 
-    if (!enabled) {
-      cancelSettingsModalRaf();
-      clearHtmlStateClasses();
-      clearSettingsTags();
-      return;
-    }
-
-    const route = classifyRoute(window.location.pathname, window.location.search);
-    const hasBody = Boolean(document.body);
-    const isSettingsModal = route.isSettings && hasBody &&
-      Boolean(document.querySelector('[role="dialog"] a[href^="/settings"]'));
+    const route = classifyRoute(win.location.pathname, win.location.search);
+    const hasBody = Boolean(doc.body);
+    const isModal = route.isSettings && hasBody && Boolean(doc.querySelector(`${DLG} ${SET_LINK}`));
     const isChat = (route.isChatPath || hasXchatEmbed()) && Boolean(settings.chatNative);
 
-    let isApp = route.isSettings && !isSettingsModal;
-    // /settings 模态切换若 primaryColumn 仍在且弹窗尚未稳定，延迟 1 帧确认再挂 xtb-app-page
-    if (
-      isApp && !opts.fromDeferred && !root.classList.contains('xtb-app-page') &&
-      hasBody && document.querySelector('[data-testid="primaryColumn"]') &&
-      typeof requestAnimationFrame === 'function'
-    ) {
+    let isApp = route.isSettings && !isModal;
+    // /settings 模态切换若 primaryColumn 仍在，延迟 1 帧确认再挂 xtb-app-page
+    if (isApp && !opts.fromDeferred && !hasCls(root, 'xtb-app-page') && hasBody && doc.querySelector(PC) && typeof requestAnimationFrame === 'function') {
       isApp = false;
-      if (!settingsModalRaf) {
-        settingsModalRaf = requestAnimationFrame(() => {
-          settingsModalRaf = 0;
-          syncPageType({ fromDeferred: true });
-        });
-      }
-    } else if (!route.isSettings || isSettingsModal) {
-      cancelSettingsModalRaf();
+      modalRaf.go();
+    } else if (!route.isSettings || isModal) {
+      modalRaf.stop();
     }
 
-    const sbCollapsed = Boolean(settings.hideRightSidebar) && !isApp && !isChat && !route.isSearch;
-
-    root.classList.toggle('xtb-app-page', isApp);
-    root.classList.toggle('xtb-settings-page', isApp);
-    root.classList.toggle('xtb-grok-page', route.isGrok);
-    root.classList.toggle('xtb-chat-page', isChat);
-    root.classList.toggle('xtb-search-page', route.isSearch);
-    root.classList.toggle('xtb-userlist-page', route.isUserList);
-    root.classList.toggle('xtb-sb-collapsed', sbCollapsed);
-
+    const flags = [isApp, isApp, route.isGrok, isChat, route.isSearch, route.isUserList, Boolean(settings.hideRightSidebar) && !isApp && !isChat && !route.isSearch];
+    STATE_CLS.forEach((cls, i) => root.classList.toggle(cls, flags[i]));
     if (hasBody) tagSettingsLayout();
   }
 
-  function computeArticleSignature(article) {
-    const statusHref = article.querySelector('a[href*="/status/"]')?.getAttribute('href') || '';
-    const userHref = article.querySelector('[data-testid="User-Name"] a[href^="/"]')?.getAttribute('href') || '';
-    const paidHref = article.querySelector('a[href*="twclid="], a[href*="utm_medium=paid"]')?.getAttribute('href') || '';
-    const textHead = (article.querySelector('[data-testid="tweetText"]')?.textContent || '').slice(0, 32);
-    const spanCount = typeof article.getElementsByTagName === 'function'
-      ? article.getElementsByTagName('span').length
-      : 0;
-    return `${statusHref}|${userHref}|${paidHref}|${spanCount}|${textHead}`;
+  function articleSig(art) {
+    const href = (sel) => art.querySelector(sel)?.getAttribute('href') || '';
+    const head = (art.querySelector(DT('tweetText'))?.textContent || '').slice(0, 32);
+    const spans = art.getElementsByTagName ? art.getElementsByTagName('span').length : 0;
+    return `${href('a[href*="/status/"]')}|${href(`${DT('User-Name')} a[href^="/"]`)}|${href(PAID_SEL)}|${spans}|${head}`;
   }
 
-  function isPromoted(article) {
-    const paidLinks = article.querySelectorAll('a[href*="twclid="], a[href*="utm_medium=paid"]');
-    for (let i = 0; i < paidLinks.length; i++) {
-      const a = paidLinks[i];
-      if (a.closest('article') !== article) continue;
-      if (a.closest('[data-testid="tweetText"], [data-testid="card.wrapper"], div[dir="auto"]:not(a *)')) continue;
-      return true;
-    }
-
-    const nodes = article.querySelectorAll('span, a, div');
-    for (let i = 0; i < nodes.length; i++) {
-      const el = nodes[i];
-      if (el.childElementCount) continue;
-      if (el.closest('article') !== article) continue;
-      if (el.closest('[data-testid="User-Name"], [data-testid="tweetText"], [data-testid="card.wrapper"], div[dir="auto"]:not(a *), [role="group"]')) continue;
-      const txt = (el.textContent || '').trim();
-      if (!txt) continue;
-      if (AD_LABELS.has(txt) || AD_PHRASE_RE.test(txt)) return true;
+  function isPromoted(art) {
+    for (const a of qa(PAID_SEL, art)) if (a.closest('article') === art && !a.closest(BODY_SEL)) return true;
+    for (const n of qa('span, a, div', art)) {
+      if (n.childElementCount || n.closest('article') !== art || n.closest(`${DT('User-Name')},${BODY_SEL},[role="group"]`)) continue;
+      const txt = (n.textContent || '').trim();
+      if (txt && (AD_LABELS.has(txt) || AD_PHRASE_RE.test(txt))) return true;
     }
     return false;
   }
 
-  function restoreClass(className) {
-    if (typeof document === 'undefined') return;
-    document.querySelectorAll(`.${className}`).forEach((el) => {
-      el.classList.remove(className);
-    });
-  }
-
   function removePromoted() {
-    if (typeof document === 'undefined' || !document.body) return;
-    const activeAdContainers = new Set();
-    const articles = document.querySelectorAll('article:not(article article)');
-    for (let i = 0; i < articles.length; i++) {
-      const article = articles[i];
-      const container = resolveTweetContainer(article);
-      if (!container) continue;
-
-      const sig = computeArticleSignature(article);
-      const cached = promotedSigCache.get(article);
-      let promoted;
-      if (cached && cached.slice(2) === sig) {
-        promoted = cached[0] === '1';
-      } else {
-        promoted = isPromoted(article);
-        promotedSigCache.set(article, `${promoted ? '1' : '0'}:${sig}`);
-      }
-
-      if (promoted) {
-        activeAdContainers.add(container);
-        container.classList.add('xtb-hide-ad');
-      } else {
-        container.classList.remove('xtb-hide-ad');
-      }
+    const doc = bodyDoc();
+    if (!doc) return;
+    const active = new Set();
+    for (const art of qa('article:not(article article)', doc)) {
+      const box = resolveTweetContainer(art);
+      if (!box) continue;
+      const sig = articleSig(art), cached = sigCache.get(art);
+      const hit = cached && cached.slice(2) === sig;
+      const promoted = hit ? cached[0] === '1' : isPromoted(art);
+      if (!hit) sigCache.set(art, `${promoted ? '1' : '0'}:${sig}`);
+      if (promoted) { active.add(box); box.classList.add('xtb-hide-ad'); }
+      else box.classList.remove('xtb-hide-ad');
     }
-
-    document.querySelectorAll('.xtb-hide-ad').forEach((el) => {
-      if (!activeAdContainers.has(el)) {
-        el.classList.remove('xtb-hide-ad');
-      }
-    });
+    syncActive(doc, 'xtb-hide-ad', active);
   }
 
   function removeTopics() {
-    if (typeof document === 'undefined' || !document.body) return;
-    const root = document.documentElement;
-    if (root && (root.classList.contains('xtb-userlist-page') || root.classList.contains('xtb-search-page'))) {
-      restoreClass('xtb-hide-topic');
-      return;
-    }
-
-    const activeTopicWraps = new Set();
-
-    document.querySelectorAll('[data-testid="TopicsModule"]').forEach((el) => {
-      const wrap = el.closest('[data-testid="cellInnerDiv"]') || el.closest('article') || el.parentElement;
-      if (wrap) {
-        activeTopicWraps.add(wrap);
-        wrap.classList.add('xtb-hide-topic');
-      }
-    });
-
-    document.querySelectorAll('main ul > li').forEach((li) => {
+    const doc = bodyDoc();
+    if (!doc) return;
+    const root = doc.documentElement;
+    if (hasCls(root, 'xtb-userlist-page') || hasCls(root, 'xtb-search-page')) return rmCls('xtb-hide-topic');
+    const active = new Set();
+    const mark = (n) => { if (n) { active.add(n); n.classList.add('xtb-hide-topic'); } };
+    qa(DT('TopicsModule'), doc).forEach((n) => mark(n.closest(DT('cellInnerDiv')) || n.closest('article') || n.parentElement));
+    qa('main ul > li', doc).forEach((li) => {
       if (li.querySelector('article')) return;
-      const headings = li.querySelectorAll('h1, h2, h3, [role="heading"]');
-      for (let i = 0; i < headings.length; i++) {
-        const txt = (headings[i].textContent || '').trim();
-        if (TOPIC_HEADING_RE.test(txt)) {
-          const target = li.firstElementChild || li;
-          activeTopicWraps.add(target);
-          target.classList.add('xtb-hide-topic');
-          break;
-        }
+      for (const h of qa('h1,h2,h3,[role="heading"]', li)) {
+        if (TOPIC_RE.test((h.textContent || '').trim())) { mark(li.firstElementChild || li); break; }
       }
     });
-
-    document.querySelectorAll('.xtb-hide-topic').forEach((el) => {
-      if (!activeTopicWraps.has(el)) {
-        el.classList.remove('xtb-hide-topic');
-      }
-    });
-  }
-
-  function restoreNavHide(tag) {
-    if (typeof document === 'undefined') return;
-    const sel = tag ? `[${NAV_HIDE_ATTR}="${tag}"]` : `[${NAV_HIDE_ATTR}]`;
-    document.querySelectorAll(sel).forEach((el) => {
-      el.removeAttribute(NAV_HIDE_ATTR);
-    });
+    syncActive(doc, 'xtb-hide-topic', active);
   }
 
   function runNavHides() {
-    if (typeof document === 'undefined' || !document.body) return;
-    const links = document.querySelectorAll('nav a, header[role="banner"] a');
-    for (const key of Object.keys(NAV_RULES)) {
-      const r = NAV_RULES[key];
-      if (!enabled || !settings[key]) {
-        restoreNavHide(r.tag);
-        continue;
-      }
-      for (let i = 0; i < links.length; i++) {
-        const a = links[i];
-        if (a.classList?.contains('xtb-nav')) continue;
-        if (a.closest?.('.xtb-nav, main nav, [role="dialog"], .xtb-settings-list')) continue;
+    const doc = bodyDoc();
+    if (!doc) return;
+    const links = qa('nav a, header[role="banner"] a', doc);
+    for (const [key, r] of Object.entries(NAV_RULES)) {
+      if (!enabled || !settings[key]) { restoreNavHide(r.tag); continue; }
+      for (const a of links) {
+        if (hasCls(a, 'xtb-nav') || a.closest?.(`.xtb-nav,main nav,${DLG},.${TAG_LIST}`)) continue;
         const label = (a.getAttribute('aria-label') || a.textContent || '').trim();
-        const href = a.getAttribute('href') || '';
-        if (r.label.test(label) || r.href.test(href)) {
-          a.setAttribute(NAV_HIDE_ATTR, r.tag);
-        }
+        if (r.label.test(label) || r.href.test(a.getAttribute('href') || '')) a.setAttribute(NAV_ATTR, r.tag);
       }
     }
   }
 
-  function runHides() {
+  const runHides = () => {
     if (!enabled) return;
     if (settings.hidePromotedPosts) removePromoted();
     if (settings.hideTopicsSuggestions) removeTopics();
     runNavHides();
-  }
+  };
 
-  function scheduleMutationWork() {
-    if (!enabled || scheduledRaf || typeof requestAnimationFrame !== 'function') return;
-    scheduledRaf = requestAnimationFrame(() => {
-      scheduledRaf = 0;
-      if (!enabled) return;
-      syncPageType();
-      runHides();
-    });
-  }
+  const clearAllHides = () => { rmCls('xtb-hide-ad'); rmCls('xtb-hide-topic'); restoreNavHide(); clearTags(); };
 
   function startObserver() {
-    if (observer || typeof document === 'undefined' || !document.body || typeof MutationObserver !== 'function') return;
-    observer = new MutationObserver(scheduleMutationWork);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const doc = bodyDoc();
+    if (observer || !doc || typeof MutationObserver !== 'function') return;
+    observer = new MutationObserver(() => { if (enabled) mutRaf.go(); });
+    observer.observe(doc.body, { childList: true, subtree: true });
+    obsScope.add(() => { observer?.disconnect(); observer = null; });
   }
 
-  function stopObserver() {
-    if (observer) {
-      observer.disconnect();
-      observer = null;
-    }
-    if (scheduledRaf && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(scheduledRaf);
-    }
-    scheduledRaf = 0;
-  }
-
-  function onResize() {
-    if (!enabled || resizeRaf || typeof requestAnimationFrame !== 'function') return;
-    resizeRaf = requestAnimationFrame(() => {
-      resizeRaf = 0;
-      if (!enabled) return;
-      tagSettingsLayout();
-    });
-  }
-
-  function onRouteChange() {
-    if (!enabled) return;
-    syncPageType();
-    runHides();
-  }
+  const stopObserver = () => { mutRaf.stop(); obsScope.dispose(); };
+  const syncRuntime = () => { applyCSS(); syncPageType(); if (enabled) { startObserver(); runHides(); } };
 
   function onSetting(key, v) {
     settings[key] = key === 'timelineWidth' ? normalizeTimelineWidth(v) : Boolean(v);
-    saveSettings();
+    storage.setJson(STORAGE_KEYS.MINIMAL_SETTINGS, settings);
     if (!enabled) return;
-
     applyCSS();
     syncPageType();
-    if (key === 'hidePromotedPosts') {
-      if (settings.hidePromotedPosts) removePromoted();
-      else restoreClass('xtb-hide-ad');
-    }
-    if (key === 'hideTopicsSuggestions') {
-      if (settings.hideTopicsSuggestions) removeTopics();
-      else restoreClass('xtb-hide-topic');
-    }
-    if (NAV_RULES[key]) runNavHides();
-    if (key === 'compactSettings') {
-      if (settings.compactSettings) tagSettingsLayout();
-      else clearSettingsTags();
-    }
+    if (key === 'hidePromotedPosts') settings[key] ? removePromoted() : rmCls('xtb-hide-ad');
+    else if (key === 'hideTopicsSuggestions') settings[key] ? removeTopics() : rmCls('xtb-hide-topic');
+    else if (NAV_RULES[key]) runNavHides();
+    else if (key === 'compactSettings') settings[key] ? tagSettingsLayout() : clearTags();
   }
 
-  function addSwitch(section, key, label, hint) {
-    return buildSwitchRow(section, {
-      label,
-      hint,
-      checked: Boolean(settings[key]),
-      onChange: (v) => onSetting(key, v)
-    });
-  }
-
-  function clearOwnPaneNodes() {
-    for (let i = 0; i < ownPaneNodes.length; i++) {
-      const node = ownPaneNodes[i];
-      if (node && typeof node.remove === 'function') {
-        node.remove();
-      } else if (node && node.parentNode && typeof node.parentNode.removeChild === 'function') {
-        node.parentNode.removeChild(node);
-      }
-    }
-    ownPaneNodes = [];
-  }
+  const clearPane = () => {
+    paneNodes.forEach((n) => (n?.remove ? n.remove() : n?.parentNode?.removeChild?.(n)));
+    paneNodes = [];
+  };
 
   function buildPane(paneBody) {
     if (!paneBody) return;
-    clearOwnPaneNodes();
-
+    clearPane();
     const widthSec = buildSection(paneBody);
     buildSegmentedRow(widthSec, {
       label: L('时间线宽度', 'Timeline width'),
       hint: L('单位 px，窄屏自动回落', 'In px, falls back automatically on narrow screens'),
-      value: normalizeTimelineWidth(settings.timelineWidth),
-      options: ALLOWED_WIDTHS.map((w) => ({ label: String(w), value: w })),
+      value: settings.timelineWidth,
+      options: WIDTHS.map((w) => ({ label: String(w), value: w })),
       onChange: (w) => onSetting('timelineWidth', w)
     });
+    paneNodes.push(widthSec);
 
-    const layoutSec = buildSection(paneBody, L('布局与侧栏', 'Layout & Sidebars'));
-    addSwitch(
-      layoutSec,
-      'iconOnlyNav',
-      L('精简图标侧栏', 'Icon-only left sidebar'),
-      L('左侧栏仅保留图标与头像', 'Show only icons and avatar in the left sidebar')
-    );
-    addSwitch(
-      layoutSec,
-      'hideRightSidebar',
-      L('隐藏右侧趋势栏', 'Hide right sidebar'),
-      L('保留搜索框，聚焦时展开', 'Keep search box, expands on focus')
-    );
-    addSwitch(
-      layoutSec,
-      'compactSettings',
-      L('设置页紧凑双栏', 'Compact settings layout'),
-      L('收拢设置列表与详情间距', 'Tighten spacing between settings list and details')
-    );
-    addSwitch(
-      layoutSec,
-      'chatNative',
-      L('私信页保持原生双栏', 'Keep native Messages layout'),
-      L('聊天与私信页不套用时间线宽度', 'Skip timeline width override on Messages pages')
-    );
-
-    const clutterSec = buildSection(paneBody, L('隐藏内容', 'Hide Clutter'));
-    addSwitch(clutterSec, 'hidePromotedPosts', L('推广帖子', 'Promoted posts'));
-    addSwitch(clutterSec, 'hideTopicsSuggestions', L('话题与推荐关注', 'Topics & who to follow'));
-    addSwitch(clutterSec, 'hideGrok', L('Grok 入口', 'Grok entries'));
-    addSwitch(clutterSec, 'hidePremium', L('Premium 入口', 'Premium entry'));
-    addSwitch(clutterSec, 'hideCreatorStudio', L('创作者工作室', 'Creator Studio'));
-    addSwitch(clutterSec, 'hideViewCount', L('帖子浏览量', 'Post view counts'));
-    addSwitch(clutterSec, 'hideCalls', L('语音与视频呼叫', 'Audio & video calls'));
-
-    ownPaneNodes.push(widthSec, layoutSec, clutterSec);
+    for (const [title, rows] of PANE_SWITCHES) {
+      const sec = buildSection(paneBody, L(title[0], title[1]));
+      for (const [key, zh, en, hZh, hEn] of rows) {
+        buildSwitchRow(sec, {
+          label: L(zh, en),
+          hint: hZh ? L(hZh, hEn) : undefined,
+          checked: Boolean(settings[key]),
+          onChange: (v) => onSetting(key, v)
+        });
+      }
+      paneNodes.push(sec);
+    }
   }
 
   function setEnabled(v) {
     enabled = Boolean(v);
     storage.set(STORAGE_KEYS.MINIMAL_ENABLED, enabled ? '1' : '0');
     if (enabled) ensureHideStyles();
-    applyCSS();
-    syncPageType();
-    if (enabled) {
-      startObserver();
-      runHides();
-    } else {
-      stopObserver();
-      restoreClass('xtb-hide-ad');
-      restoreClass('xtb-hide-topic');
-      restoreNavHide();
-      clearSettingsTags();
-    }
-  }
-
-  function initEarly() {
-    applyCSS();
-    if (enabled) syncPageType();
+    syncRuntime();
+    if (!enabled) { stopObserver(); clearAllHides(); }
   }
 
   function init() {
     ensureHideStyles();
-    applyCSS();
-    syncPageType();
-    if (!unsubRouter) {
-      unsubRouter = router.onChange(onRouteChange);
+    syncRuntime();
+    if (!bound) {
+      bound = true;
+      scope.add(router.onChange(() => { if (enabled) { syncPageType(); runHides(); } }));
+      scope.on(getWin(), 'resize', () => { if (enabled) resizeRaf.go(); }, { passive: true });
+      scope.add(() => { bound = false; });
     }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', onResize, { passive: true });
-    }
-    if (enabled) {
-      startObserver();
-      runHides();
-    }
-  }
-
-  function tick() {
-    if (!enabled) return;
-    syncPageType();
   }
 
   function destroy() {
-    stopObserver();
-    cancelSettingsModalRaf();
-    if (resizeRaf && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(resizeRaf);
-      resizeRaf = 0;
-    }
-    if (unsubRouter) {
-      unsubRouter();
-      unsubRouter = null;
-    }
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('resize', onResize);
-    }
-    clearOwnPaneNodes();
-    clearHtmlStateClasses();
-    clearSettingsTags();
-    restoreClass('xtb-hide-ad');
-    restoreClass('xtb-hide-topic');
-    restoreNavHide();
+    stopObserver(); modalRaf.stop(); resizeRaf.stop(); scope.dispose();
+    clearPane();
+    getDoc()?.documentElement?.classList.remove(...STATE_CLS);
+    clearAllHides();
     injectStyle(STYLE_ID, '');
   }
 
   return {
     id: 'minimal',
-    get name() {
-      return L('极简布局', 'Minimal Layout');
-    },
-    get desc() {
-      return L('收起推广和杂项入口，让时间线更宽更安静。', 'Hide clutter and widen your timeline for calmer reading.');
-    },
+    get name() { return L('极简布局', 'Minimal Layout'); },
+    get desc() { return L('收起推广和杂项入口，让时间线更宽更安静。', 'Hide clutter and widen your timeline for calmer reading.'); },
     icon: 'minimal',
     isEnabled: () => enabled,
     setEnabled,
-    initEarly,
+    initEarly: () => { applyCSS(); if (enabled) syncPageType(); },
     init,
-    tick,
+    tick: () => { if (enabled) syncPageType(); },
     buildPane,
     destroy,
-    getTimelineWidth: () => normalizeTimelineWidth(settings.timelineWidth)
+    getTimelineWidth: () => settings.timelineWidth
   };
 }
