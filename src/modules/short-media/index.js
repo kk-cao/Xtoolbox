@@ -134,7 +134,7 @@ export function createShortMediaModule(deps = {}) {
   const { doc = typeof document !== 'undefined' ? document : null, win = typeof window !== 'undefined' ? window : null } = deps;
 
   const st = loadState(store), scope = createScope(), allow = new WeakMap(), bound = new WeakSet();
-  let early = false, ready = false, obs = null, oMain = null, offR = null;
+  let early = false, ready = false, obs = null, oMain = null, offR = null, lastPath = '';
   let pBox = null, pImg = null, offH = null, hImg = null, hHost = null, reqSeq = 0, nodes = [];
 
   const rt = () => doc?.documentElement;
@@ -195,7 +195,10 @@ export function createShortMediaModule(deps = {}) {
   function decorate() {
     const arts = qAll(MAIN_ART);
     if (!st.enabled) { for (const a of arts) a.classList.remove(C_SKIP); return; }
-    const id = path().match(/\/status\/(\d+)/)?.[1] || null;
+    const p = path();
+    if (PHOTO_ROUTE_RE.test(p)) return;
+    lastPath = p;
+    const id = p.match(/\/status\/(\d+)/)?.[1] || null;
     for (let i = 0; i < arts.length; i++) {
       const a = arts[i];
       if (a.closest?.(MODAL_SEL)) { a.classList.remove(C_SKIP); continue; }
@@ -317,7 +320,13 @@ export function createShortMediaModule(deps = {}) {
     ]) scope.on(doc, ...a);
     scope.on(win, 'scroll', hidePrev, { capture: true, passive: true });
     scope.on(win, 'blur', hidePrev);
-    scope.add(route?.onChange?.(() => { hidePrev(); refresh(); }));
+    scope.add(route?.onChange?.(() => {
+      hidePrev();
+      if (!st.enabled) return;
+      const p = path();
+      if (PHOTO_ROUTE_RE.test(p)) return;
+      if (p !== lastPath) { lastPath = p; connectObs(); schedule(); }
+    }));
     if (st.enabled) { connectObs(); schedule(); }
   }
 
@@ -387,7 +396,7 @@ export function createShortMediaModule(deps = {}) {
     injectStyle('xtb-media-styles', '', doc);
     const r = rt();
     if (r) { r.style.removeProperty(H_VAR); r.classList.remove('xtb-media-on', `${C_FS}-active`); }
-    nodes = []; early = ready = false;
+    nodes = []; early = ready = false; lastPath = '';
   }
 
   return {

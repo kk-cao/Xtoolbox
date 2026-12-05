@@ -874,3 +874,233 @@ test('viewer drag/wheel hot path: zero repeated layout reads and GPU translate3d
     else globalThis.location = prevLoc;
   }
 });
+
+test('createViewerModule: keeps will-change:transform on reset and wheel back to 100%, clears on leave/destroy', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+
+  const dom = createMiniDom('https://x.com/u/status/10/photo/1');
+  const hist = createMockHistoryEnv('https://x.com/u/status/10/photo/1');
+  const routeBus = createRouter(hist.pageWindow, hist.win);
+  routeBus.start();
+
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  globalThis.location = dom.locationObj;
+
+  const modal = dom.makeEl('div', {
+    attrs: { role: 'dialog', 'aria-modal': 'true' },
+    rect: { left: 0, top: 0, width: 1400, height: 900 }
+  });
+  const slide = dom.makeEl('div', { rect: { left: 300, top: 100, width: 800, height: 700 } });
+  const img = dom.makeEl('img', {
+    attrs: { src: 'https://pbs.twimg.com/media/gpu.jpg' },
+    rect: { left: 300, top: 100, width: 800, height: 700 }
+  });
+  slide.appendChild(img);
+  modal.appendChild(slide);
+  dom.layers.appendChild(modal);
+
+  const mod = createViewerModule({ storage: createStorage(createMockStorage({})), router: routeBus });
+  try {
+    mod.init();
+
+    // 1. Zoom in then wheel symmetrically back to 100%: keeps will-change:transform
+    dom.win.dispatch('wheel', { deltaY: -100, deltaMode: 0, target: img });
+    assert.equal(slide.style.getPropertyValue('will-change'), 'transform');
+    assert.notEqual(slide.style.getPropertyValue('transform'), '');
+
+    dom.win.dispatch('wheel', { deltaY: 100, deltaMode: 0, target: img });
+    assert.equal(slide.style.getPropertyValue('transform'), '');
+    assert.equal(slide.style.getPropertyValue('z-index'), '');
+    assert.equal(slide.style.getPropertyValue('transition'), '');
+    assert.equal(slide.style.getPropertyValue('will-change'), 'transform', 'zooming back to 100% must retain GPU layer');
+
+    // 2. Zoom in then reset() via dblclick: keeps will-change:transform
+    dom.win.dispatch('wheel', { deltaY: -120, deltaMode: 0, target: img });
+    slide.dispatch('dblclick');
+    assert.equal(slide.style.getPropertyValue('transform'), '');
+    assert.equal(slide.style.getPropertyValue('will-change'), 'transform', 'reset() must retain will-change:transform');
+
+    // 3. Leaving photo route clears will-change completely
+    dom.locationObj.href = 'https://x.com/home';
+    hist.history.pushState({}, '', '/home');
+    await new Promise((r) => queueMicrotask(r));
+    assert.equal(slide.style.getPropertyValue('will-change'), '', 'leaving photo route must clear will-change');
+
+    // 4. Re-entering, zooming, then destroy() also clears will-change completely
+    dom.locationObj.href = 'https://x.com/u/status/10/photo/1';
+    hist.history.pushState({}, '', '/u/status/10/photo/1');
+    await new Promise((r) => queueMicrotask(r));
+    dom.win.dispatch('wheel', { deltaY: -100, deltaMode: 0, target: img });
+    assert.equal(slide.style.getPropertyValue('will-change'), 'transform');
+
+    mod.destroy();
+    assert.equal(slide.style.getPropertyValue('will-change'), '', 'destroy() must clear will-change');
+  } finally {
+    mod.destroy();
+    routeBus.destroy();
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevLoc === undefined) delete globalThis.location;
+    else globalThis.location = prevLoc;
+  }
+});
+
+test('createViewerModule: liftUI batches reads before writes and caches lifted buttons across repeated sync/resize', () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+
+  const dom = createMiniDom('https://x.com/u/status/11/photo/1');
+  const hist = createMockHistoryEnv('https://x.com/u/status/11/photo/1');
+  const routeBus = createRouter(hist.pageWindow, hist.win);
+
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  globalThis.location = dom.locationObj;
+
+  const modal = dom.makeEl('div', {
+    attrs: { role: 'dialog', 'aria-modal': 'true' },
+    rect: { left: 0, top: 0, width: 1400, height: 900 }
+  });
+  const layoutRow = dom.makeEl('div', { rect: { left: 0, top: 0, width: 1400, height: 900 } });
+  const stage = dom.makeEl('div', { rect: { left: 0, top: 0, width: 1000, height: 900 } });
+  const btnWrap = dom.makeEl('div', { rect: { left: 0, top: 0, width: 1000, height: 60 } });
+  const closeBtn = dom.makeEl('button', {
+    attrs: { 'data-testid': 'app-bar-close' },
+    rect: { left: 20, top: 20, width: 36, height: 36 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'block', backgroundColor: 'transparent' }
+  });
+  const nextBtn = dom.makeEl('button', {
+    rect: { left: 940, top: 430, width: 40, height: 40 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'block', backgroundColor: 'transparent' }
+  });
+  const lateBtn = dom.makeEl('button', {
+    rect: { left: 0, top: 0, width: 0, height: 0 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'block', backgroundColor: 'transparent' }
+  });
+  btnWrap.appendChild(closeBtn);
+  btnWrap.appendChild(nextBtn);
+  btnWrap.appendChild(lateBtn);
+  stage.appendChild(btnWrap);
+
+  const slide = dom.makeEl('div', { rect: { left: 200, top: 120, width: 600, height: 600 } });
+  const img = dom.makeEl('img', {
+    attrs: { src: 'https://pbs.twimg.com/media/lift.jpg' },
+    rect: { left: 200, top: 120, width: 600, height: 600 }
+  });
+  slide.appendChild(img);
+  stage.appendChild(slide);
+
+  const actionGroup = dom.makeEl('div', {
+    attrs: { role: 'group' },
+    rect: { left: 250, top: 848, width: 500, height: 40 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'flex', backgroundColor: 'transparent' }
+  });
+  actionGroup.appendChild(dom.makeEl('button', {
+    attrs: { 'data-testid': 'like' },
+    rect: { left: 480, top: 852, width: 32, height: 32 }
+  }));
+  stage.appendChild(actionGroup);
+
+  const sb = dom.makeEl('div', {
+    attrs: { 'data-testid': 'sidebarColumn' },
+    rect: { left: 1020, top: 0, width: 380, height: 900 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'block', backgroundColor: 'rgb(21, 32, 43)' }
+  });
+
+  layoutRow.appendChild(stage);
+  layoutRow.appendChild(sb);
+  modal.appendChild(layoutRow);
+  dom.layers.appendChild(modal);
+
+  // Track read/write order during open and per-node counts across repeated sync/resize
+  const events = [];
+  const rectCounts = new Map();
+  const cssCounts = new Map();
+  const liftedBtns = new Set([closeBtn, nextBtn, lateBtn]);
+  const trackedNodes = new Set([sb, actionGroup, closeBtn, nextBtn, lateBtn, btnWrap]);
+
+  for (const node of [sb, actionGroup, closeBtn, nextBtn, lateBtn, btnWrap]) {
+    rectCounts.set(node, 0);
+    cssCounts.set(node, 0);
+    const origRect = node.getBoundingClientRect;
+    node.getBoundingClientRect = () => {
+      rectCounts.set(node, rectCounts.get(node) + 1);
+      if (liftedBtns.has(node)) events.push('R:btn');
+      return origRect.call(node);
+    };
+    const origSet = node.style.setProperty;
+    node.style.setProperty = (k, v, p) => {
+      events.push('W:lift');
+      return origSet.call(node.style, k, v, p);
+    };
+  }
+  const origGetCss = dom.win.getComputedStyle;
+  dom.win.getComputedStyle = (node) => {
+    if (trackedNodes.has(node)) {
+      cssCounts.set(node, cssCounts.get(node) + 1);
+      events.push('R:css');
+    }
+    return origGetCss(node);
+  };
+
+  const mod = createViewerModule({ storage: createStorage(createMockStorage({})), router: routeBus });
+  try {
+    mod.init();
+
+    // 1. Open phase: all liftUI reads (buttons + computed positions) must precede the first liftUI style write
+    const firstWriteIdx = events.indexOf('W:lift');
+    const lastReadIdx = Math.max(events.lastIndexOf('R:btn'), events.lastIndexOf('R:css'));
+    assert.ok(firstWriteIdx > 0, 'liftUI should read before writing');
+    assert.ok(lastReadIdx < firstWriteIdx, `liftUI must batch all reads before writes, got order: ${events.join(',')}`);
+
+    // Verify expected styles & removed backdrop-filter
+    assert.equal(closeBtn.style.getPropertyValue('z-index'), '20000');
+    assert.equal(closeBtn.style.getPropertyValue('position'), 'relative');
+    assert.equal(nextBtn.style.getPropertyValue('z-index'), '20000');
+    assert.equal(lateBtn.style.getPropertyValue('z-index'), '', 'zero-sized button must not be lifted yet');
+    assert.equal(sb.style.getPropertyValue('z-index'), '30000');
+    assert.equal(sb.style.getPropertyValue('position'), 'relative');
+    assert.equal(sb.style.getPropertyValue('background-color'), 'rgb(21, 32, 43)');
+    assert.equal(actionGroup.style.getPropertyValue('background'), 'rgba(15,20,25,.72)');
+    assert.equal(actionGroup.style.getPropertyValue('backdrop-filter'), '');
+
+    // 2. Repeated sync / resize: zero repeated rect or css reads for already-lifted buttons, zero css reads for sb/grp
+    const snap = (m) => new Map(m);
+    const baseRects = snap(rectCounts);
+    const baseCss = snap(cssCounts);
+    for (let i = 0; i < 3; i += 1) dom.win.dispatch('resize');
+
+    assert.equal(rectCounts.get(closeBtn), baseRects.get(closeBtn), 'lifted closeBtn must have 0 extra rect reads');
+    assert.equal(cssCounts.get(closeBtn), baseCss.get(closeBtn), 'lifted closeBtn must have 0 extra css reads');
+    assert.equal(rectCounts.get(nextBtn), baseRects.get(nextBtn), 'lifted nextBtn must have 0 extra rect reads');
+    assert.equal(cssCounts.get(nextBtn), baseCss.get(nextBtn), 'lifted nextBtn must have 0 extra css reads');
+    assert.equal(cssCounts.get(actionGroup), baseCss.get(actionGroup), 'lifted actionGroup must have 0 extra css reads');
+    assert.equal(cssCounts.get(sb), baseCss.get(sb), 'lifted sidebar must have 0 extra css reads');
+
+    // 3. Late-rendered button becomes visible -> gets lifted on next resize, then cached on subsequent resize
+    lateBtn._rect = { left: 940, top: 20, width: 36, height: 36 };
+    dom.win.dispatch('resize');
+    assert.equal(lateBtn.style.getPropertyValue('z-index'), '20000', 'late-rendered button must be lifted once sized');
+
+    const lateRectAfter = rectCounts.get(lateBtn);
+    const lateCssAfter = cssCounts.get(lateBtn);
+    dom.win.dispatch('resize');
+    assert.equal(rectCounts.get(lateBtn), lateRectAfter, 'newly lifted button must be cached on subsequent resizes');
+    assert.equal(cssCounts.get(lateBtn), lateCssAfter);
+  } finally {
+    mod.destroy();
+    routeBus.destroy();
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevLoc === undefined) delete globalThis.location;
+    else globalThis.location = prevLoc;
+  }
+});

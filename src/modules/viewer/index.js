@@ -2,11 +2,11 @@ import { L, STORAGE_KEYS, buildSection, createScope, createSvgEl, el, storage as
 import { router as defRouter } from '../../core/router.js';
 
 const PHOTO_ROUTE_RE = /^\/[^/]+\/(?:status\/\d+\/photo(?:\/\d+)?|photo|header_photo)\/?$/;
-const SNAP_EPS = .005, XF_KEYS = 'transform z-index transition will-change';
+const SNAP_EPS = .005, XF_KEYS = 'transform z-index transition';
 const MO_SUB = { childList: true, subtree: true }, MO_CH = { childList: true };
 const tid = (...a) => a.map((k) => `[data-testid="${k}"]`).join(',');
 const MEDIA_SEL = 'img,div[style*="background-image"]', COMPOSE_SEL = tid('tweetTextarea_0'), CLOSE_SEL = tid('app-bar-back', 'app-bar-close');
-const ACTION_CSS = 'background:rgba(0,0,0,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.15);border-radius:999px;box-shadow:0 4px 15px rgba(0,0,0,.3);padding:8px 18px;margin-bottom:10px';
+const ACTION_CSS = 'background:rgba(15,20,25,.72);border:1px solid rgba(255,255,255,.15);border-radius:999px;box-shadow:0 4px 15px rgba(0,0,0,.3);padding:8px 18px;margin-bottom:10px';
 
 const isFin = Number.isFinite, fin = (v, fb) => (isFin(v) ? v : fb), clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const css = (n) => window.getComputedStyle(n), box = (n) => n.getBoundingClientRect(), vp = () => [window.innerWidth, window.innerHeight];
@@ -141,7 +141,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
   const [mSc, sSc, wSc, dSc] = [0, 0, 0, 0].map(createScope);
   let enabled = store.get(STORAGE_KEYS.VIEWER_ENABLED) !== '0';
   let inited, dead, active, menuOpen, paused, waiting, noClick, modEl, curEl, dragEl, xfEl, dragRaf, bar, zoomEl;
-  let st = initState(), lastHref = loc()?.href || '', timers = {}, baseXf = new WeakMap();
+  let st = initState(), lastHref = loc()?.href || '', timers = {}, baseXf = new WeakMap(), lifted = new WeakSet(), sbBg = new WeakMap();
   const saved = new Map(), hidSibs = new Set();
 
   const canAct = () => enabled && active && !paused && !menuOpen;
@@ -155,8 +155,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
   const stopWait = () => { waiting = 0; wSc.dispose(); };
   const clrSes = () => { noClick = 0; dragRaf = null; timers = {}; sSc.dispose(); };
   const leave = () => { stopWait(); active && detach(); };
-  const showSibs = () => { hidSibs.forEach((s) => restore(s, 'opacity visibility pointer-events')); hidSibs.clear(); };
-  const putPos = (n, d) => { put(n, d, 1); css(n).position === 'static' && put(n, 'position:relative', 1); };
+  const showSibs = () => { if (!hidSibs.size) return; hidSibs.forEach((s) => restore(s, 'opacity visibility pointer-events')); hidSibs.clear(); };
 
   function put(n, decls, imp) {
     const s = n?.style;
@@ -197,26 +196,54 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     return curEl;
   }
 
-  // 弹窗分层 10000/20000/30000（低于 --xtb-z-*）
+  // 弹窗分层 10000/20000/30000（低于 --xtb-z-*）；先批量读取后批量写入避免强制同步回流
   function liftUI(m, sb, grp) {
-    const ZC = 'z-index:20000', row = m.firstElementChild, lift = (p, n, pos) => {
+    const ZC = 'z-index:20000', row = m.firstElementChild;
+    const anc = (p, n) => {
+      const out = [];
       for (let i = 0; i < n && p && p !== m && p !== row; i++, p = p.parentElement) {
         if ((sb && p.parentElement === sb.parentElement) || touches(curEl, p)) break;
-        pos ? putPos(p, ZC) : put(p, ZC, 1);
+        out.push(p);
       }
+      return out;
     };
+
+    // Batch Read
+    let sbNew = false, sbStat = false, sbWantBg = false, bg = '';
     if (sb) {
-      putPos(sb, 'z-index:30000');
+      sbNew = !lifted.has(sb);
+      if (sbNew) sbStat = css(sb).position === 'static';
       const h = box(sb).height;
-      h > 0 && h < vp()[1] * 4 ? put(sb, `background-color:${opaqueBg(sb)}`, 1) : restore(sb, 'background-color');
+      sbWantBg = h > 0 && h < vp()[1] * 4;
+      if (sbWantBg) {
+        bg = sbBg.get(sb) || '';
+        if (!bg) { bg = opaqueBg(sb); sbBg.set(sb, bg); }
+      }
     }
-    if (grp) { lift(grp, 3, 1); put(grp, ACTION_CSS, 1); }
+    const grpNew = Boolean(grp && !lifted.has(grp));
+    const grpItems = grpNew ? anc(grp, 3).map((p) => [p, css(p).position === 'static']) : null;
+    const btns = [];
     for (const b of qa(m, `${CLOSE_SEL},${tid('SideSheet_CloseButton')},button`)) {
-      if (touches(curEl, b) || sb?.contains(b) || b.closest('article') || grp?.contains(b)) continue;
+      if (lifted.has(b) || touches(curEl, b) || sb?.contains(b) || b.closest('article') || grp?.contains(b)) continue;
       const r = box(b);
-      if (!r.width || !r.height || r.width > 90) continue;
-      putPos(b, `background-color:rgba(0,0,0,.5);border-radius:9999px;${ZC}`);
-      lift(b.parentElement, 2);
+      if (!(r.width > 0 && r.height > 0 && r.width <= 90)) continue;
+      btns.push([b, css(b).position === 'static', anc(b.parentElement, 2)]);
+    }
+
+    // Batch Write
+    if (sb) {
+      if (sbNew) { put(sb, sbStat ? 'z-index:30000;position:relative' : 'z-index:30000', 1); lifted.add(sb); }
+      sbWantBg ? (!saved.get(sb)?.has('background-color') && put(sb, `background-color:${bg}`, 1)) : restore(sb, 'background-color');
+    }
+    if (grpNew) {
+      for (const [p, stc] of grpItems) put(p, stc ? `${ZC};position:relative` : ZC, 1);
+      put(grp, ACTION_CSS, 1);
+      lifted.add(grp);
+    }
+    for (const [b, stc, ps] of btns) {
+      put(b, `background-color:rgba(0,0,0,.5);border-radius:9999px;${ZC}${stc ? ';position:relative' : ''}`, 1);
+      for (const p of ps) put(p, ZC, 1);
+      lifted.add(b);
     }
   }
   function hideSibs(t, m) {
@@ -264,7 +291,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
   function cleanup() {
     dSc.dispose(); dragEl = xfEl = null;
     saved.forEach((_, n) => restore(n));
-    hidSibs.clear(); baseXf = new WeakMap(); st = initState(); syncZoom();
+    hidSibs.clear(); baseXf = new WeakMap(); lifted = new WeakSet(); sbBg = new WeakMap(); st = initState(); syncZoom();
   }
   function reset() {
     st = initState(); xfEl = null; syncZoom(); showSibs();
@@ -357,7 +384,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
       ['resize', onResize]
     ]) sSc.on(window, ev, fn, opts);
     const ly = layers();
-    addObs(sSc, 0, () => active && !timers.mo && defer('mo', 120, () => active && sync()), [[m, MO_SUB], ly !== m ? [ly, MO_CH] : []]);
+    addObs(sSc, 0, () => active && !timers.mo && defer('mo', 200, () => active && sync()), [[m, MO_SUB], ly !== m ? [ly, MO_CH] : []]);
     addObs(sSc, 1, onResize, [[m]]);
     paused || syncUI(m);
     syncZoom(); syncBar();

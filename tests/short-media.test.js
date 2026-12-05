@@ -723,3 +723,104 @@ test('buildPane: preserves shell .xtb-pane__head & .xtb-banner, renders controls
   assert.equal(rootStyleProps.get('--xtb-media-h'), '180px');
   assert.equal(JSON.parse(backing.getItem(STORAGE_KEYS.MEDIA_STATE)).height, 180);
 });
+
+test('photo modal route change: does not flip background timeline xtb-media-skip or rebuild CSS', () => {
+  const backing = createMockStorage({
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({
+      enabled: true,
+      timeline: true,
+      comments: false,
+      detailFull: true,
+      height: 180
+    })
+  });
+  const st = createStorage(backing);
+  const { doc, win } = createMinimalDocEnv();
+
+  const makeArt = () => {
+    const cls = new Set();
+    return {
+      classList: {
+        add(c) { cls.add(c); },
+        remove(c) { cls.delete(c); },
+        toggle(c, force) {
+          if (force) cls.add(c);
+          else cls.delete(c);
+        },
+        contains(c) { return cls.has(c); }
+      },
+      closest() { return null; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    };
+  };
+
+  const bgArts = [makeArt(), makeArt()];
+  let artQueries = 0;
+  const origQsa = doc.querySelectorAll;
+  doc.querySelectorAll = (sel) => {
+    if (sel === 'main article:not(article article)') {
+      artQueries += 1;
+      return bgArts;
+    }
+    return origQsa.call(doc, sel);
+  };
+
+  const listeners = new Set();
+  const fakeRouter = {
+    onChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    emit() {
+      for (const fn of Array.from(listeners)) fn();
+    }
+  };
+  const nav = (p) => {
+    win.location.pathname = p;
+    win.location.href = `https://x.com${p}`;
+    fakeRouter.emit();
+  };
+
+  const mod = createShortMediaModule({ storage: st, router: fakeRouter, doc, win });
+  try {
+    mod.init();
+    assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false);
+    assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false);
+
+    const styleEl = doc.getElementById('xtb-media-styles');
+    assert.ok(styleEl, 'xtb-media-styles must be injected');
+    let styleCss = styleEl.textContent;
+    let styleWrites = 0;
+    Object.defineProperty(styleEl, 'textContent', {
+      get() { return styleCss; },
+      set(v) { styleWrites += 1; styleCss = v; }
+    });
+    artQueries = 0;
+
+    // 1. Open photo modal from /home -> /alice/status/123456/photo/1
+    nav('/alice/status/123456/photo/1');
+    assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false, 'detailFull must not flip art0 on photo modal');
+    assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false, 'comments:false must not flip art1 on photo modal');
+    assert.equal(styleWrites, 0, 'opening photo modal must not rewrite xtb-media-styles');
+    assert.equal(artQueries, 0, 'opening photo modal must not re-scan timeline articles');
+
+    // 2. Close photo modal back to /home
+    nav('/home');
+    assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false);
+    assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false);
+    assert.equal(styleWrites, 0, 'closing photo modal back to /home must not rewrite xtb-media-styles');
+    assert.equal(artQueries, 0, 'returning to same /home path must skip redundant decorate');
+
+    // 3. Navigate to /bob -> path changed, should decorate normally without rebuilding CSS
+    const bobArt = makeArt();
+    bobArt.classList.add('xtb-media-skip');
+    bgArts.push(bobArt);
+    nav('/bob');
+    assert.ok(artQueries > 0, 'navigating to /bob must trigger decorate');
+    assert.equal(bobArt.classList.contains('xtb-media-skip'), false, 'new timeline route /bob must be decorated');
+    assert.equal(styleWrites, 0, 'normal route change must not rebuild CSS');
+  } finally {
+    mod.destroy();
+  }
+});
