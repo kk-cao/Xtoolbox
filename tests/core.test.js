@@ -379,8 +379,18 @@ test('constants, brand mark, icons, style injection & meta banner contract', () 
   assert.ok(/@grant\s+GM_setValue/.test(banner));
   assert.ok(/@grant\s+GM_deleteValue/.test(banner));
   assert.ok(/@grant\s+unsafeWindow/.test(banner));
-  assert.ok(!banner.includes('@downloadURL'));
-  assert.ok(!banner.includes('@updateURL'));
+  assert.ok(/^\/\/ @homepageURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox$/m.test(banner));
+  assert.ok(/^\/\/ @supportURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox\/issues$/m.test(banner));
+  assert.ok(
+    /^\/\/ @downloadURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox\/releases\/latest\/download\/xtoolbox\.user\.js$/m.test(
+      banner
+    )
+  );
+  assert.ok(
+    /^\/\/ @updateURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox\/releases\/latest\/download\/xtoolbox\.meta\.js$/m.test(
+      banner
+    )
+  );
   assert.ok(!/piliplan|greasyfork|轻净|x-neat/i.test(banner));
 });
 

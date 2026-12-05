@@ -144,6 +144,16 @@ test('smoke 1: dist/xtoolbox.user.js header & bundle meet clean Xtoolbox contrac
 
   assert.match(header, /^\/\/ @name\s+Xtoolbox$/m);
   assert.match(header, new RegExp(`^// @version\\s+${pkg.version.replace(/\./g, '\\.')}$`, 'm'));
+  assert.match(header, /^\/\/ @homepageURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox$/m);
+  assert.match(header, /^\/\/ @supportURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox\/issues$/m);
+  assert.match(
+    header,
+    /^\/\/ @downloadURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox\/releases\/latest\/download\/xtoolbox\.user\.js$/m
+  );
+  assert.match(
+    header,
+    /^\/\/ @updateURL\s+https:\/\/github\.com\/kk-cao\/Xtoolbox\/releases\/latest\/download\/xtoolbox\.meta\.js$/m
+  );
   assert.match(header, /^\/\/ @match\s+https:\/\/x\.com\/\*$/m);
   assert.match(header, /^\/\/ @match\s+https:\/\/twitter\.com\/\*$/m);
   assert.match(header, /^\/\/ @noframes$/m);
@@ -159,8 +169,6 @@ test('smoke 1: dist/xtoolbox.user.js header & bundle meet clean Xtoolbox contrac
     '轻净',
     'greasyfork',
     '560078',
-    '@downloadURL',
-    '@updateURL',
     '__xToolkit',
     '__xShortMedia'
   ]) {

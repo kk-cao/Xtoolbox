@@ -22,7 +22,7 @@
 ## 安装使用
 
 1. 安装 Tampermonkey 或 Violentmonkey 浏览器扩展。
-2. 点击直接安装：[一键安装 xtoolbox.user.js](https://raw.githubusercontent.com/kk-cao/Xtoolbox/main/dist/xtoolbox.user.js)（或在扩展管理面板导入本地 `dist/xtoolbox.user.js`）。
+2. 点击直接安装：[一键安装 xtoolbox.user.js](https://github.com/kk-cao/Xtoolbox/releases/latest/download/xtoolbox.user.js)（历史版本见 [Releases](https://github.com/kk-cao/Xtoolbox/releases)，安装后脚本支持自动检查更新）。
 3. 打开或刷新 `https://x.com` / `https://twitter.com`，点击左侧导航栏中的 **Xtoolbox** 入口，或按 `Alt+X` 呼出控制中心按需开启模块。
 
 ## 开发与测试
@@ -41,17 +41,15 @@ npm run check        # 全量构建并运行全部单测与产物烟雾校验
 
 ```text
 Xtoolbox/
-├─ DESIGN.md                 # 视觉规范与 DOM 类名契约
 ├─ docs/screenshots/         # README 展示截图
 ├─ scripts/build.mjs         # esbuild 打包脚本（非压缩 IIFE 与语法自检）
 ├─ src/
-│  ├─ meta.js                # UserScript 元数据定义
+│  ├─ meta.js                # UserScript 元数据与自动更新源定义
 │  ├─ index.js               # 顶层守卫、模块装配与前台节流调度
 │  ├─ core/                  # shared.js（存储/样式保活/图标/控件）与 router.js
 │  ├─ ui/                    # tokens.css.js（主题 Token）与 shell.js（外壳与控制中心）
 │  └─ modules/               # minimal / short-media / viewer / xblock 四大业务模块
-├─ tests/                    # 7 套零依赖原生单元测试与产物烟雾校验
-└─ dist/                     # 构建产物：xtoolbox.user.js 与 xtoolbox.meta.js
+└─ tests/                    # 7 套零依赖原生单元测试与产物烟雾校验
 ```
 
 ## 许可与致谢

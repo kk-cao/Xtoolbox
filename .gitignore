@@ -1,4 +1,6 @@
 node_modules/
+dist/
+DESIGN.md
 .env
 *.log
 .DS_Store
