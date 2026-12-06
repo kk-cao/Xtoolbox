@@ -557,3 +557,120 @@ test('createMinimalModule: cleans stale xtb-hide-ad/xtb-hide-topic on virtual li
     else globalThis.window = prevWindow;
   }
 });
+
+test('createMinimalModule: MutationObserver skips fullscreen & video/UI noise mutations, scans normal timeline mutations, and avoids redundant clearTags scan', () => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevMutationObserver = globalThis.MutationObserver;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+
+  let moCallback = null;
+  const rafQueue = new Map();
+  let nextRafId = 1;
+  let rafScheduled = 0;
+  let articleScans = 0;
+  let tagClearScans = 0;
+
+  try {
+    globalThis.MutationObserver = class FakeMutationObserver {
+      constructor(cb) { moCallback = cb; }
+      observe() {}
+      disconnect() { moCallback = null; }
+    };
+    globalThis.requestAnimationFrame = (fn) => {
+      rafScheduled += 1;
+      const id = nextRafId++;
+      rafQueue.set(id, fn);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => { rafQueue.delete(id); };
+
+    const styleNodes = new Map();
+    const head = { appendChild(el) { el.parentNode = head; styleNodes.set(el.id, el); } };
+    const root = { lang: 'zh-CN', classList: makeClassList(), appendChild(el) { el.parentNode = root; styleNodes.set(el.id, el); } };
+    const doc = {
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
+      documentElement: root,
+      head,
+      body: {},
+      getElementById(id) { return styleNodes.get(id) || null; },
+      createElement(tag) { return { tagName: tag.toUpperCase(), id: '', textContent: '', parentNode: null }; },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (sel === 'article:not(article article)') articleScans += 1;
+        if (sel.includes('.xtb-settings-row')) tagClearScans += 1;
+        return [];
+      }
+    };
+
+    globalThis.window = {
+      innerWidth: 1280,
+      location: { pathname: '/home', search: '' },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+    globalThis.document = doc;
+
+    const mod = createMinimalModule();
+    mod.setEnabled(true);
+    assert.equal(typeof moCallback, 'function');
+    assert.equal(tagClearScans, 0, 'non-settings page without applied tags must skip .xtb-settings-* scan');
+
+    rafScheduled = 0;
+    articleScans = 0;
+
+    const makeTarget = (matchedToken) => ({
+      nodeType: 1,
+      closest(sel) {
+        return matchedToken && sel.includes(matchedToken) ? {} : null;
+      }
+    });
+    const makeTextTarget = (matchedToken) => ({
+      nodeType: 3,
+      parentElement: makeTarget(matchedToken)
+    });
+
+    // 1. Noise mutations inside videoPlayer, videoComponent, xds-context-menu-trigger, .xtb-ui, .xtb-viewerbar are skipped
+    for (const token of ['videoPlayer', 'videoComponent', 'xds-context-menu-trigger', '.xtb-ui', '.xtb-viewerbar']) {
+      moCallback([{ target: makeTarget(token) }, { target: makeTextTarget(token) }]);
+    }
+    assert.equal(rafScheduled, 0, 'video player and Xtoolbox UI noise must not schedule mutRaf');
+
+    // 2. Mutations during fullscreen (standard or webkit) are skipped even for timeline targets
+    const timelineTarget = makeTarget(null);
+    doc.fullscreenElement = {};
+    moCallback([{ target: timelineTarget }]);
+    doc.fullscreenElement = null;
+    doc.webkitFullscreenElement = {};
+    moCallback([{ target: timelineTarget }]);
+    doc.webkitFullscreenElement = null;
+    assert.equal(rafScheduled, 0, 'mutations during fullscreen must not schedule mutRaf');
+
+    // 3. Normal timeline mutations (including mixed with noise) still trigger mutRaf scan
+    moCallback([{ target: makeTarget('videoPlayer') }, { target: timelineTarget }]);
+    assert.equal(rafScheduled, 1, 'normal timeline mutation must schedule mutRaf');
+    for (const [id, fn] of Array.from(rafQueue.entries())) {
+      rafQueue.delete(id);
+      fn();
+    }
+    assert.equal(articleScans, 1, 'scheduled mutRaf must run promoted scan on timeline');
+    assert.equal(tagClearScans, 0, 'repeated syncPageType on non-settings page must not scan .xtb-settings-*');
+
+    mod.destroy();
+  } finally {
+    storage.remove(STORAGE_KEYS.MINIMAL_ENABLED);
+    storage.remove(STORAGE_KEYS.MINIMAL_SETTINGS);
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevMutationObserver === undefined) delete globalThis.MutationObserver;
+    else globalThis.MutationObserver = prevMutationObserver;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = prevRaf;
+    if (prevCaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = prevCaf;
+  }
+});

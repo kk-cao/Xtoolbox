@@ -245,9 +245,10 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
     assertBalancedCssBraces(css);
     assert.ok(css.includes(`:root { --xtb-media-h: ${clampH(state.height)}px; }`));
     assert.ok(css.includes('var(--xtb-media-h)'));
-    assert.ok(css.includes('html.xtb-media-on:not(.xtb-media-fs-active)'));
+    assert.ok(css.includes('html.xtb-media-on main article:not(article article)'));
+    assert.ok(!css.includes('xtb-media-fs-active'), 'must not toggle html.xtb-media-fs-active global reflow class');
     assert.ok(css.includes(':not(.xtb-media-skip):not(.xtb-media-fs)'));
-    assert.ok(css.includes('html.xtb-media-on main article.xtb-media-fs'));
+    assert.ok(css.includes(':not(:has(:fullscreen))'), 'must exclude fullscreen containers natively');
     assert.ok(!css.includes('xsm-'), 'legacy xsm-* prefix must be fully removed');
     assert.ok(!css.includes('--xsm-h'), 'legacy --xsm-h variable must be fully removed');
     assert.ok(css.includes(':not(#layers *)'), 'must exclude #layers');
@@ -258,10 +259,11 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
       'carousel padding-bottom reset must guard against collapsing tweet body'
     );
 
-    // Fullscreen and modal reset rules must be scoped to html.xtb-media-on
-    assert.ok(css.includes('html.xtb-media-on :fullscreen, html.xtb-media-on :-webkit-full-screen'));
-    assert.ok(css.includes('html.xtb-media-on :fullscreen video'));
-    assert.ok(css.includes('html.xtb-media-on #layers [data-testid=\'videoPlayer\']'));
+    // Must NOT override native fullscreen/modal video layout with !important rules
+    assert.ok(!css.includes(':fullscreen video'), 'must not override native :fullscreen video layout');
+    assert.ok(!css.includes(":fullscreen [data-testid='videoPlayer']"), 'must not override native :fullscreen videoPlayer layout');
+    assert.ok(!css.includes("#layers [data-testid='videoPlayer']"), 'must not override native #layers videoPlayer layout');
+    assert.ok(!css.includes('html.xtb-media-on main article.xtb-media-fs'), 'must not override fullscreen article layout');
     assert.ok(!/^:fullscreen/m.test(css), 'unscoped :fullscreen rule must not exist');
     assert.ok(!/^#layers /m.test(css), 'unscoped #layers rule must not exist');
 
@@ -439,7 +441,7 @@ test('autoplay blocker: rejects with NotAllowedError Promise, allows player clic
     { name: 'NotAllowedError' }
   );
 
-  // 4. Fullscreen only allows videos inside fullscreenElement (not unrelated timeline videos)
+  // 4. Fullscreen only tags its own article (no html.xtb-media-fs-active) and only allows videos inside fullscreenElement
   const fsVideo = createFakeVideo();
   const fsArtClasses = new Set();
   const fsArt = {
@@ -448,13 +450,15 @@ test('autoplay blocker: rejects with NotAllowedError Promise, allows player clic
       remove(c) { fsArtClasses.delete(c); }
     }
   };
+  const origQsaFs = doc.querySelectorAll;
+  doc.querySelectorAll = (sel) => (sel === '.xtb-media-fs' ? (fsArtClasses.has('xtb-media-fs') ? [fsArt] : []) : origQsaFs.call(doc, sel));
   doc.fullscreenElement = {
     contains: (node) => node === fsVideo,
     closest: () => fsArt,
     querySelectorAll: () => []
   };
   doc.dispatch('fullscreenchange');
-  assert.ok(rootClasses.has('xtb-media-fs-active'));
+  assert.equal(rootClasses.has('xtb-media-fs-active'), false);
   assert.ok(fsArtClasses.has('xtb-media-fs'));
 
   await assert.rejects(
@@ -465,6 +469,54 @@ test('autoplay blocker: rejects with NotAllowedError Promise, allows player clic
   doc.fullscreenElement = null;
   doc.dispatch('fullscreenchange');
   assert.equal(rootClasses.has('xtb-media-fs-active'), false);
+  assert.equal(fsArtClasses.has('xtb-media-fs'), false);
+  doc.querySelectorAll = origQsaFs;
+
+  // 4b. New XDS video container without data-testid="videoPlayer" still allows manual click playback
+  const xdsVideo = createFakeVideo();
+  const xdsArticle = {
+    tagName: 'ARTICLE',
+    parentElement: null,
+    closest: () => null,
+    querySelector: (sel) => (sel === 'video' ? xdsVideo : null),
+    querySelectorAll: (sel) => (sel === 'video' ? [xdsVideo] : [])
+  };
+  const xdsContainer = {
+    tagName: 'DIV',
+    parentElement: xdsArticle,
+    closest: () => null,
+    querySelector: (sel) => (sel === 'video' ? xdsVideo : null),
+    querySelectorAll: (sel) => (sel === 'video' ? [xdsVideo] : [])
+  };
+  const xdsOverlay = {
+    tagName: 'DIV',
+    parentElement: xdsContainer,
+    closest: () => null,
+    querySelector: () => null
+  };
+  const xdsPlayBtn = {
+    tagName: 'BUTTON',
+    parentElement: xdsOverlay,
+    closest: () => null,
+    querySelector: () => null
+  };
+  const tweetTextNode = {
+    tagName: 'SPAN',
+    parentElement: xdsArticle,
+    closest: () => null,
+    querySelector: () => null
+  };
+
+  // Clicking non-video tweet text inside the same article must NOT unlock xdsVideo
+  doc.dispatch('click', { target: tweetTextNode });
+  await assert.rejects(
+    () => FakeHTMLMediaElement.prototype.play.call(xdsVideo),
+    { name: 'NotAllowedError' }
+  );
+
+  // Clicking inside XDS player container unlocks xdsVideo
+  doc.dispatch('click', { target: xdsPlayBtn });
+  assert.equal(await FakeHTMLMediaElement.prototype.play.call(xdsVideo), 'played');
 
   // 5. Modal videos, GIFs, and <audio> elements pass straight through
   const modalVideo = createFakeVideo({ inModal: true });
@@ -585,9 +637,9 @@ test('hover preview: uses #xtb-hover-preview, hides on blur and detached host, s
     doc.dispatch('pointerover', { target: blankEl });
     assert.equal(previewBox.style.opacity, '0');
 
-    // 3. Routes /<user>/photo and /<user>/header_photo suppress preview
+    // 3. Routes /<user>/photo, /<user>/header_photo, and /status/<id>/(photo|video) suppress preview
     host.isConnected = true;
-    for (const p of ['/alice/photo', '/alice/header_photo', '/alice/status/123/photo/1']) {
+    for (const p of ['/alice/photo', '/alice/header_photo', '/alice/status/123/photo/1', '/alice/status/123456/video/1', '/alice/status/123456/video']) {
       win.location.pathname = p;
       win.location.href = `https://x.com${p}`;
       doc.dispatch('pointerover', { target: img });
@@ -811,6 +863,19 @@ test('photo modal route change: does not flip background timeline xtb-media-skip
     assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false);
     assert.equal(styleWrites, 0, 'closing photo modal back to /home must not rewrite xtb-media-styles');
     assert.equal(artQueries, 0, 'returning to same /home path must skip redundant decorate');
+
+    // 2b. Open video modal from /home -> /alice/status/123456/video/1 and close back to /home
+    nav('/alice/status/123456/video/1');
+    assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false, 'detailFull must not flip art0 on video modal');
+    assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false, 'comments:false must not flip art1 on video modal');
+    assert.equal(styleWrites, 0, 'opening video modal must not rewrite xtb-media-styles');
+    assert.equal(artQueries, 0, 'opening video modal must not re-scan timeline articles');
+
+    nav('/home');
+    assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false);
+    assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false);
+    assert.equal(styleWrites, 0, 'closing video modal back to /home must not rewrite xtb-media-styles');
+    assert.equal(artQueries, 0, 'returning from video modal to /home must skip redundant decorate');
 
     // 3. Navigate to /bob -> path changed, should decorate normally without rebuilding CSS
     const bobArt = makeArt();

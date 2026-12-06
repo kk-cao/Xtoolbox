@@ -13,7 +13,7 @@ const PH = "a[href*='/photo/']", ART_L = ["a[href*='/article/']", "a[href*='/i/a
 const TONE = "div[style*='--article-tone']", MAIN_ART = 'main article:not(article article)';
 const MODALS = ['#layers', '[role="dialog"]', '[aria-modal="true"]'], FS = [':fullscreen', ':-webkit-full-screen'];
 const VIDEO_SEL = `${VP}, ${VC}`, MODAL_SEL = MODALS.join(', '), COVER_SEL = `${CL}, ${AC1}, ${AC2}, ${TONE}`;
-const PHOTO_ROUTE_RE = /^\/[^/]+\/(?:status\/\d+\/photo(?:\/\d+)?|photo|header_photo)\/?$/;
+const MODAL_ROUTE_RE = /^\/[^/]+\/(?:status\/\d+\/(?:photo|video)(?:\/\d+)?|photo|header_photo)\/?$/;
 const BAKED = Object.freeze({
   height: DEF_H, fitMode: true, timeline: true, comments: true,
   noAutoplay: true, detailFull: true, cards: true, hoverPreview: true, enabled: false
@@ -35,18 +35,18 @@ export function buildShortMediaCss(state = BAKED) {
   const h = clampH(state?.height), fitMode = state?.fitMode !== false;
   const fit = fitMode ? 'contain' : 'cover', H = `var(${H_VAR})`, fitH = `height: ${fitMode ? 'auto' : H}`;
   const ON = 'html.xtb-media-on', S = (k) => `[style*='${k}']`, dh = (x) => `div:has(> ${x})`;
-  const ART_CARD = `${ON}:not(.${C_FS}-active) ${MAIN_ART}:not(.${C_SKIP}):not(.${C_FS})${MODALS.map((m) => `:not(${m} *)`).join('')}`;
+  const ART_CARD = `${ON} ${MAIN_ART}:not(.${C_SKIP}):not(.${C_FS})${MODALS.map((m) => `:not(${m} *)`).join('')}`;
   const ART = `${ART_CARD}${FS.map((f) => `:not(:has(${f}))`).join('')}`;
   const G2 = ":not(:has([role='group'])):not(:has([lang]))", G3 = `${G2}:not(:has(article))`;
   const IMG = "img:not([src*='/emoji/'])", PB = `div${S('padding-bottom')}`;
   const SAR = S('aspect-ratio'), AR = `div${SAR}`, NAR = `:not(${SAR})${G3}`;
   const BL = S('--x-carousel-bleed-limit'), CB = `div${BL}`, CBH = `${CB} > div:has(video, ${PH})`;
-  const [MH, EH, OH, W1, H1, PB0, AR0, OC, OF, AS, OV, MN, FC, MW] = [
+  const [MH, EH, OH, W1, H1, PB0, AR0, OC, OF, AS, FC, MW] = [
     `max-height: ${H}`, `height: ${H}`, 'overflow: hidden', 'width: 100%', 'height: 100%',
     'padding-bottom: 0', 'aspect-ratio: unset', 'object-position: center', `object-fit: ${fit}`,
-    'align-self: stretch', 'overflow: visible', 'max-height: none', 'object-fit: contain', 'max-width: 100%'
+    'align-self: stretch', 'object-fit: contain', 'max-width: 100%'
   ];
-  const VH = ['max-height: 100vh', H1, W1], H_WH = [MH, H1, W1], MO = [MH, OH], HM = [EH, MH];
+  const H_WH = [MH, H1, W1], MO = [MH, OH], HM = [EH, MH];
   const VB = [MH, EH, W1, PB0, AR0], V2 = [VP, VC];
 
   const r = (pre, list, sep = ',\n') => list.map(([s, d]) =>
@@ -56,13 +56,6 @@ export function buildShortMediaCss(state = BAKED) {
   // 保留 aspect-ratio，仅拉宽 padding-bottom 外层（单层 :has()），不碰内部 spacer
   const blocks = [
     `:root { ${H_VAR}: ${h}px; }`,
-    ...r(ON, [
-      [FS, [OV]],
-      [FS.map((f) => `${f} video`), [...VH, FC]],
-      [FS.flatMap((f) => V2.map((v) => `${f} ${v}`)), VH],
-      [[`main article.${C_FS}`, ...FS.map((f) => `main article:has(${f})`)], [MN, OV]],
-      [MODALS.flatMap((m) => [...V2, 'video'].map((v) => `${m} ${v}`)), [MN]]
-    ], ', '),
     ...r(ART, [
       [[...V2, `${VP} > div`, `${VC} > div`], VB],
       [`${AR}:has(video)${G3}`, [...HM, MW, PB0]],
@@ -144,7 +137,7 @@ export function createShortMediaModule(deps = {}) {
   const inFs = (n) => { const f = fsEl(); return Boolean(f && (f === n || f.contains?.(n))); };
   const setHVar = (h) => rt()?.style.setProperty(H_VAR, `${clampH(h)}px`);
   const path = () => { try { return win?.location?.pathname || pw?.location?.pathname || ''; } catch { return ''; } };
-  const canPrev = () => st.enabled && st.hoverPreview && !PHOTO_ROUTE_RE.test(path());
+  const canPrev = () => st.enabled && st.hoverPreview && !MODAL_ROUTE_RE.test(path());
   const stopObs = () => { try { obs?.disconnect(); } catch {} obs = oMain = null; };
   const stopRun = () => { hidePrev(); offR?.(); offR = null; stopObs(); };
 
@@ -182,10 +175,8 @@ export function createShortMediaModule(deps = {}) {
   }
 
   function syncFs() {
-    const r = rt();
-    if (!r) return;
+    if (!rt()) return;
     const fs = fsEl();
-    r.classList.toggle(`${C_FS}-active`, Boolean(fs));
     if (fs) {
       (fs.closest?.('article:not(article article)') || fs.closest?.('article'))?.classList.add(C_FS);
       allowTree(fs);
@@ -196,7 +187,7 @@ export function createShortMediaModule(deps = {}) {
     const arts = qAll(MAIN_ART);
     if (!st.enabled) { for (const a of arts) a.classList.remove(C_SKIP); return; }
     const p = path();
-    if (PHOTO_ROUTE_RE.test(p)) return;
+    if (MODAL_ROUTE_RE.test(p)) return;
     lastPath = p;
     const id = p.match(/\/status\/(\d+)/)?.[1] || null;
     for (let i = 0; i < arts.length; i++) {
@@ -309,11 +300,21 @@ export function createShortMediaModule(deps = {}) {
     apply();
   }
 
+  const findVideoHost = (t) => {
+    const hit = t?.closest?.(VIDEO_SEL);
+    if (hit) return hit;
+    for (let n = t, i = 0; n && i <= 6; i++, n = n.parentElement) {
+      if (n.tagName === 'ARTICLE' || n.tagName === 'MAIN' || n.querySelector?.("[data-testid='tweetText'], time")) break;
+      if (n.tagName === 'VIDEO' || n.querySelector?.('video')) return n;
+    }
+    return null;
+  };
+
   function init() {
     initEarly();
     if (ready) return;
     ready = true;
-    const onAct = (e) => st.enabled && st.noAutoplay && allowTree(e?.target?.closest?.(VIDEO_SEL));
+    const onAct = (e) => st.enabled && st.noAutoplay && allowTree(findVideoHost(e?.target));
     for (const a of [
       ['click', onAct, true], ['pointerdown', onAct, true], ['fullscreenchange', syncFs], ['webkitfullscreenchange', syncFs],
       ['pointerover', onOver, true], ['pointerout', onOut, true], ['pointerdown', hidePrev, true]
@@ -324,7 +325,7 @@ export function createShortMediaModule(deps = {}) {
       hidePrev();
       if (!st.enabled) return;
       const p = path();
-      if (PHOTO_ROUTE_RE.test(p)) return;
+      if (MODAL_ROUTE_RE.test(p)) return;
       if (p !== lastPath) { lastPath = p; connectObs(); schedule(); }
     }));
     if (st.enabled) { connectObs(); schedule(); }
@@ -395,7 +396,7 @@ export function createShortMediaModule(deps = {}) {
     for (const n of qAll(`.${C_SKIP}, .${C_FS}`)) n.classList.remove(C_SKIP, C_FS);
     injectStyle('xtb-media-styles', '', doc);
     const r = rt();
-    if (r) { r.style.removeProperty(H_VAR); r.classList.remove('xtb-media-on', `${C_FS}-active`); }
+    if (r) { r.style.removeProperty(H_VAR); r.classList.remove('xtb-media-on'); }
     nodes = []; early = ready = false; lastPath = '';
   }
 

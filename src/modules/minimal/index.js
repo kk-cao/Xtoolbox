@@ -26,6 +26,7 @@ const DLG = '[role="dialog"]';
 const SET_LINK = 'a[href^="/settings"]';
 const PAID_SEL = 'a[href*="twclid="],a[href*="utm_medium=paid"]';
 const BODY_SEL = `${DT('tweetText')},${DT('card.wrapper')},div[dir="auto"]:not(a *)`;
+const NOISE_SEL = '[data-testid="videoPlayer"],[data-testid="videoComponent"],[data-slot="xds-context-menu-trigger"],.xtb-ui,.xtb-viewerbar';
 
 const RE_SETTINGS = /^\/settings(?:\/|$)/;
 const RE_GROK = /^\/i\/grok(?:\/|$)/;
@@ -294,7 +295,7 @@ export function buildMinimalCss(settings) {
 export function createMinimalModule() {
   let enabled = resolveMinimalEnabled(storage);
   let settings = loadMinimalSettings(storage.get(STORAGE_KEYS.MINIMAL_SETTINGS, null));
-  let lastTagged = null, observer = null, bound = false, paneNodes = [];
+  let lastTagged = null, hasTags = false, observer = null, bound = false, paneNodes = [];
 
   const scope = createScope(), obsScope = createScope();
   // 签名缓存防 React 虚拟列表复用误判：缓存值为 "<0|1>:<sig>"
@@ -320,8 +321,10 @@ export function createMinimalModule() {
   const restoreNavHide = (tag) => qa(tag ? `[${NAV_ATTR}="${tag}"]` : `[${NAV_ATTR}]`).forEach((n) => n.removeAttribute(NAV_ATTR));
 
   function clearTags() {
+    if (!hasTags && !lastTagged) return;
     qa(`.${TAG_ROW},.${TAG_LIST},.${TAG_DETAIL}`).forEach(stripTags);
     if (lastTagged) { Object.values(lastTagged).forEach(stripTags); lastTagged = null; }
+    hasTags = false;
   }
 
   function findSettingsRow(main, anchor) {
@@ -361,6 +364,7 @@ export function createMinimalModule() {
         for (const k of lt.row.children) k.classList.remove(TAG_LIST, TAG_DETAIL);
         listEl.classList.add(TAG_LIST);
         detailEl.classList.add(TAG_DETAIL);
+        hasTags = true;
         lastTagged = { row: lt.row, list: listEl, detail: detailEl };
         return;
       }
@@ -378,6 +382,7 @@ export function createMinimalModule() {
       found.list.classList.add(TAG_LIST);
       found.detail.classList.add(TAG_DETAIL);
     }
+    hasTags = true;
     lastTagged = found;
   }
 
@@ -490,10 +495,20 @@ export function createMinimalModule() {
 
   const clearAllHides = () => { rmCls('xtb-hide-ad'); rmCls('xtb-hide-topic'); restoreNavHide(); clearTags(); };
 
+  const isNoiseRec = (r) => {
+    const t = r?.target;
+    const node = t?.nodeType === 1 ? t : t?.parentElement;
+    return Boolean(node?.closest?.(NOISE_SEL));
+  };
+
   function startObserver() {
     const doc = bodyDoc();
     if (observer || !doc || typeof MutationObserver !== 'function') return;
-    observer = new MutationObserver(() => { if (enabled) mutRaf.go(); });
+    observer = new MutationObserver((recs) => {
+      if (!enabled || doc.fullscreenElement || doc.webkitFullscreenElement) return;
+      if (recs?.length && recs.every(isNoiseRec)) return;
+      mutRaf.go();
+    });
     observer.observe(doc.body, { childList: true, subtree: true });
     obsScope.add(() => { observer?.disconnect(); observer = null; });
   }
