@@ -53,19 +53,19 @@ export function buildShortMediaCss(state = BAKED) {
     `${(Array.isArray(s) ? s : [s]).map((x) => `${pre} ${x}`).join(sep)} { ${d.map((v) => `${v} !important;`).join(' ')} }`
   );
 
-  // 保留 aspect-ratio，仅拉宽 padding-bottom 外层（单层 :has()），不碰内部 spacer
+  // 保留图片 aspect-ratio；视频容器与外层统一拉满整宽并仅匹配含 <video> 的子层，避免拉变形来源徽章/控制栏
   const blocks = [
     `:root { ${H_VAR}: ${h}px; }`,
     ...r(ART, [
-      [[...V2, `${VP} > div`, `${VC} > div`], VB],
-      [`${AR}:has(video)${G3}`, [...HM, MW, PB0]],
+      [[...V2, `${VP} > div:has(video)`, `${VC} > div:has(video)`], VB],
+      [`${AR}:has(video)${G3}`, [AS, W1, ...HM, PB0, AR0]],
       [dh('video'), [...VB, OH]],
       ['video', [...H_WH, FC, OC]],
       [`${dh('video')} img`, [...H_WH, OF, OC]],
       [`${AR}:has(${PH})${G3}`, [...HM, MW, OH]],
       [[`${dh(PH)}${NAR}`, `${dh(`div > ${PH}`)}${NAR}`, `div:has(${PH})${NAR}:not(:has(a:not([href*='/photo/'])))`], MO],
       [[PH, TP], MO],
-      [['', 'div > '].flatMap((d) => [PH, 'video'].map((t) => `${dh(`${d}${PB} ${t}`)}${G3}`)), [AS, W1]],
+      [['', 'div > '].flatMap((d) => [PH, 'video'].map((t) => `${dh(`${d}${PB} ${t}`)}${G3}`).concat(`${dh(`${d}${AR} video`)}${G3}`)), [AS, W1]],
       [[`${PB}:has(${SS})${G2}`, `${PB}:has(${BL})${G2}`, `${PB}:has(video)${G3}`, `${PB}:has(${PH})${G3}`], [PB0, AS, W1, ...HM, OH]],
       [[`${dh(SS)}:not(${TP})${G2}`, `${dh(CB)}${G2}`, CB, CBH, `${CBH} > div`], [PB0, ...HM, 'overflow-y: hidden']],
       [[SS, `${SS} > [role='presentation']`, `${SS} ${TP}`], HM],

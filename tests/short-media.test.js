@@ -279,7 +279,13 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
 
     const videoAspectBlock = css.match(/div\[style\*='aspect-ratio'\]:has\(video\)[\s\S]*?\}/);
     assert.ok(videoAspectBlock, 'aspect-ratio video block must exist');
-    assert.ok(!videoAspectBlock[0].includes('aspect-ratio: unset'), 'must preserve aspect-ratio for portrait videos');
+    assert.ok(videoAspectBlock[0].includes('align-self: stretch !important;'), 'aspect-ratio video block must stretch flex-start width');
+    assert.ok(videoAspectBlock[0].includes('width: 100% !important;'), 'aspect-ratio video block must take full width');
+    assert.ok(videoAspectBlock[0].includes('aspect-ratio: unset !important;'), 'aspect-ratio video block must unset aspect-ratio for full-width video container');
+    assert.ok(
+      css.includes("div:has(> div[style*='aspect-ratio'] video):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
+      'flex-start outer wrapper around aspect-ratio video must stretch width using flat :has()'
+    );
 
     assert.ok(
       css.includes("div:has(> a[href*='/photo/']):not([style*='aspect-ratio']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
@@ -330,9 +336,16 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
   assert.ok(coverCss.includes('background-size: cover !important;'), 'cover mode must set background-size: cover');
 
   // Video outer containers must not force overflow: hidden (preserves quality menu popup)
+  // and must only match direct child divs containing <video> (preserves source pill / control bar)
   const videoOuterBlock = fullCss.match(/\[data-testid='videoPlayer'\][\s\S]*?\}/);
   assert.ok(videoOuterBlock);
   assert.ok(!videoOuterBlock[0].includes('overflow: hidden'));
+  assert.ok(videoOuterBlock[0].includes("[data-testid='videoPlayer'] > div:has(video)"));
+  assert.ok(videoOuterBlock[0].includes("[data-testid='videoComponent'] > div:has(video)"));
+  assert.ok(
+    !/\[data-testid='video(?:Player|Component)'\] > div[, {]/.test(fullCss),
+    'must not indiscriminately match non-video direct child divs of videoPlayer/videoComponent'
+  );
 
   // External link selectors must stay scoped to card.wrapper and exclude emoji images
   const httpLinkLines = fullCss.split('\n').filter((line) => line.includes("a[href^='http']"));
