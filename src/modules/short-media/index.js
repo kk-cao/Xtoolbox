@@ -11,7 +11,7 @@ const [VP, VC, TP, CW, CL, CS, AC1, AC2, SS] =
   'videoPlayer,videoComponent,tweetPhoto,card.wrapper,card.layoutLarge.media,card.layoutSmall.media,article-cover-image,articleCoverImage,ScrollSnap-List'.split(',').map(dt);
 const PH = "a[href*='/photo/']", ART_L = ["a[href*='/article/']", "a[href*='/i/article/']"], ART_SEL = ART_L.join(', ');
 const TONE = "div[style*='--article-tone']", MAIN_ART = 'main article:not(article article)';
-const IMG = "img:not([src*='/emoji/'])", CB = "div[style*='--x-carousel-bleed-limit']", CWA = `${CW} a[href^='http']`;
+const IMG = "img:not([src*='/emoji/']):not([src*='/profile_images/'])", CB = "div[style*='--x-carousel-bleed-limit']", CWA = `${CW} a[href^='http']`;
 const MODALS = ['#layers', '[role="dialog"]', '[aria-modal="true"]'];
 const VIDEO_SEL = `${VP}, ${VC}`, MODAL_SEL = MODALS.join(', '), COVER_SEL = `${CL}, ${AC1}, ${AC2}, ${TONE}`;
 const MEDIA_NODE = `article, video, ${IMG}, ${PH}, ${TP}, ${CW}, ${AC1}, ${AC2}, ${TONE}, ${SS}`;
@@ -59,7 +59,7 @@ export function buildShortMediaCss(state = BAKED) {
     ...r(ART, [
       [[VP, VC, '.xtb-m-vw'], VB],
       ['.xtb-m-vwrap', [...VB, OH]],
-      ['.xtb-m-vwrap img', [...H_WH, OF, OC]],
+      [`.xtb-m-vwrap ${IMG}`, [...H_WH, OF, OC]],
       ['video', [...H_WH, FC, OC]],
       ['.xtb-m-var', [AS, W1, ...HM, PB0, AR0]],
       ['.xtb-m-par', [...HM, MW, OH]],
@@ -68,7 +68,7 @@ export function buildShortMediaCss(state = BAKED) {
       ['.xtb-m-pb', [PB0, AS, W1, ...HM, OH]],
       [['.xtb-m-cb', CB, '.xtb-m-cbh', '.xtb-m-cbh > div'], [PB0, ...HM, 'overflow-y: hidden']],
       [[SS, `${SS} > [role='presentation']`, `${SS} ${TP}`], HM],
-      [[`${TP} img`, `${PH} img`], [OF, OC, MH, W1, fitH]],
+      [[`${TP} ${IMG}:not(${VP} *)`, `${PH} ${IMG}`], [OF, OC, MH, W1, fitH]],
       [`${TP} div${S('background-image')}`, [`background-size: ${fit}`, 'background-position: center', 'background-repeat: no-repeat']]
     ])
   ];

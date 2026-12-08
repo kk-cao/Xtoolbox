@@ -297,22 +297,47 @@ test('buildShortMediaCss: zero :has(), uses xtb-m-* classes, preserves portrait 
   }
 
   const fullCss = buildShortMediaCss({ height: 180, fitMode: true, cards: true });
-  assert.ok(fullCss.includes("img:not([src*='/emoji/'])"), 'must exclude external emoji images');
+  const IMG_SEL = "img:not([src*='/emoji/']):not([src*='/profile_images/'])";
+  assert.ok(fullCss.includes(IMG_SEL), 'must exclude external emoji and profile_images');
   assert.ok(fullCss.includes("[data-testid='article-cover-image']"));
   assert.ok(fullCss.includes("[data-testid='articleCoverImage']"));
   assert.ok(fullCss.includes('.xtb-m-at'));
   assert.ok(fullCss.includes('background-size: contain !important;'), 'fitMode must handle tweetPhoto background layer');
-  const fitPhotoImgBlock = fullCss.match(/\[data-testid='tweetPhoto'\] img,\n[^\n]*a\[href\*='\/photo\/'\] img \{[\s\S]*?\}/);
+  const photoImgBlockRe = /\[data-testid='tweetPhoto'\] img:not\(\[src\*='\/emoji\/'\]\):not\(\[src\*='\/profile_images\/'\]\):not\(\[data-testid='videoPlayer'\] \*\),\n[^\n]*a\[href\*='\/photo\/'\] img:not\(\[src\*='\/emoji\/'\]\):not\(\[src\*='\/profile_images\/'\]\) \{[\s\S]*?\}/;
+  const fitPhotoImgBlock = fullCss.match(photoImgBlockRe);
   assert.ok(fitPhotoImgBlock, 'fitMode photo img block must exist');
   assert.ok(fitPhotoImgBlock[0].includes('height: auto !important;'), 'fitMode photo img must use height: auto to avoid 0px collapse');
 
   // fitMode: false uses height: var(--xtb-media-h) and background-size: cover
   const coverCss = buildShortMediaCss({ height: 180, fitMode: false, cards: true });
-  const coverPhotoImgBlock = coverCss.match(/\[data-testid='tweetPhoto'\] img,\n[^\n]*a\[href\*='\/photo\/'\] img \{[\s\S]*?\}/);
+  const coverPhotoImgBlock = coverCss.match(photoImgBlockRe);
   assert.ok(coverPhotoImgBlock, 'cover mode photo img block must exist');
   assert.ok(coverPhotoImgBlock[0].includes('object-fit: cover !important;'));
   assert.ok(coverPhotoImgBlock[0].includes('height: var(--xtb-media-h) !important;'));
   assert.ok(coverCss.includes('background-size: cover !important;'), 'cover mode must set background-size: cover');
+
+  // Regression: every img rule (including .xtb-m-vwrap & tweetPhoto) must exclude /emoji/ & /profile_images/,
+  // tweetPhoto img must exclude [data-testid='videoPlayer'] *, and CSS must keep strictly 0 :has(
+  for (const css of [fullCss, coverCss, buildShortMediaCss({ height: 180, fitMode: true, cards: false })]) {
+    assert.ok(!css.includes(':has('), 'CSS must keep strictly 0 :has(');
+    assert.ok(css.includes(`.xtb-m-vwrap ${IMG_SEL}`), '.xtb-m-vwrap img rule must exclude /emoji/ and /profile_images/');
+    const selectors = css
+      .split('}')
+      .map((rule) => rule.split('{')[0])
+      .flatMap((head) => head.split(','))
+      .map((s) => s.trim())
+      .filter((s) => /\bimg\b/.test(s));
+    assert.ok(selectors.length > 0, 'must find img selectors in buildShortMediaCss');
+    for (const sel of selectors) {
+      assert.ok(sel.includes(IMG_SEL), `img selector must exclude /emoji/ and /profile_images/: ${sel}`);
+      if (sel.includes("[data-testid='tweetPhoto']")) {
+        assert.ok(
+          sel.includes(":not([data-testid='videoPlayer'] *)"),
+          `tweetPhoto img selector must exclude videoPlayer descendants: ${sel}`
+        );
+      }
+    }
+  }
 
   // Video outer containers must not force overflow: hidden (preserves quality menu popup)
   // and must use .xtb-m-vw instead of indiscriminately matching > div
