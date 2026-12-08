@@ -229,7 +229,27 @@ export function detectIsZh(nav = typeof navigator !== 'undefined' ? navigator : 
   const h = (doc?.documentElement?.lang || doc?.documentElement?.getAttribute?.('lang') || '').trim();
   return /^zh\b/i.test(h || (nav?.language || nav?.languages?.find((s) => typeof s === 'string' && s.trim()) || '').trim());
 }
-export const isZh = () => detectIsZh();
+let langCache = null;
+export const normalizeLang = (v) => (v === 'zh' || v === 'en' ? v : 'auto');
+const readLang = (store) => normalizeLang(store?.getJson?.(STORAGE_KEYS.UI_STATE, null)?.lang);
+export function getLang(store = storage) {
+  if (store === storage && langCache !== null) return langCache;
+  const v = readLang(store);
+  if (store === storage) langCache = v;
+  return v;
+}
+export function setLang(v, store = storage) {
+  const next = normalizeLang(v);
+  langCache = next;
+  const prev = store?.getJson?.(STORAGE_KEYS.UI_STATE, null);
+  store?.setJson?.(STORAGE_KEYS.UI_STATE, { ...(prev && typeof prev === 'object' && !Array.isArray(prev) ? prev : {}), lang: next });
+  return next;
+}
+export const syncLangCache = (store = storage) => (langCache = readLang(store));
+export const isZh = (nav, doc) => {
+  const p = getLang();
+  return p === 'zh' ? true : p === 'en' ? false : detectIsZh(nav, doc);
+};
 export const L = (zh, en) => (isZh() ? zh : en);
 
 // 公共原语：el() 与 createScope()

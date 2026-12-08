@@ -381,6 +381,12 @@ export function createXBlockModule() {
     },
     tick: () => { if (started) ensureObs(false); },
     buildPane,
+    onLangChange() {
+      const label = L('屏蔽此用户', 'Filter user');
+      const seen = new Set(qAll(`.${QB_CLS}`, curDoc()));
+      for (const b of qAll(`.${QB_CLS}`, doc())) seen.add(b);
+      for (const b of seen) { b.title = label; b.setAttribute('aria-label', label); }
+    },
     destroy() { started = bound = false; rtScope.dispose(); deactivate(); }
   };
 }

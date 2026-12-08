@@ -8,7 +8,7 @@ import {
   formatZoomPercent,
   createViewerModule
 } from '../src/modules/viewer/index.js';
-import { STORAGE_KEYS, createStorage } from '../src/core/shared.js';
+import { STORAGE_KEYS, createStorage, setLang, syncLangCache } from '../src/core/shared.js';
 import { createRouter } from '../src/core/router.js';
 import { createMockStorage, createMockHistoryEnv } from './helpers/mem-env.js';
 
@@ -1282,7 +1282,38 @@ test('createViewerModule: switching zoomed photo within same modal resets media 
     // (c) Newly mounted prev-arrow button on /photo/2 gets incrementally lifted
     assert.equal(prevBtn.style.getPropertyValue('z-index'), '20000');
     assert.equal(prevBtn.style.getPropertyValue('position'), 'relative');
+
+    // (d) onLangChange refreshes .xtb-viewerbar toolbar and all button labels/titles
+    const barButtons = toolbar.children.filter((c) => c.tagName === 'BUTTON');
+    assert.equal(barButtons.length, 5);
+    setLang('en');
+    mod.onLangChange();
+    assert.equal(toolbar.getAttribute('aria-label'), 'Image viewer toolbar');
+    assert.deepEqual(
+      barButtons.map((b) => [b.getAttribute('aria-label'), b.title]),
+      [
+        ['Zoom out', 'Zoom out'],
+        ['Zoom in', 'Zoom in'],
+        ['Rotate left 90°', 'Rotate left 90°'],
+        ['Rotate right 90°', 'Rotate right 90°'],
+        ['Reset', 'Reset']
+      ]
+    );
+    setLang('zh');
+    mod.onLangChange();
+    assert.equal(toolbar.getAttribute('aria-label'), '看图增强工具栏');
+    assert.deepEqual(
+      barButtons.map((b) => [b.getAttribute('aria-label'), b.title]),
+      [
+        ['缩小', '缩小'],
+        ['放大', '放大'],
+        ['逆时针旋转 90°', '逆时针旋转 90°'],
+        ['顺时针旋转 90°', '顺时针旋转 90°'],
+        ['重置', '重置']
+      ]
+    );
   } finally {
+    syncLangCache();
     mod.destroy();
     routeBus.destroy();
     if (prevWin === undefined) delete globalThis.window;

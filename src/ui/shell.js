@@ -1,7 +1,7 @@
 import XTB_CSS from './tokens.css.js';
 import {
   STORAGE_KEYS, createSvgEl, createBrandMark, injectStyle, isMediaModalPath,
-  storage as defStore, L, el, createScope, buildSwitch
+  storage as defStore, isZh, setLang, syncLangCache, L, el, createScope, buildSwitch, buildSegmented
 } from '../core/shared.js';
 import { router as defRouter } from '../core/router.js';
 
@@ -66,7 +66,7 @@ export function createShell(mods = [], deps = {}) {
 
   let mounted = false, dead = false, isOpen = false, curTab = null;
   let navEl = null, fabEl = null, fabMark = null, topBtn = null;
-  let overlay = null, headMark = null, toasts = null, scrollRaf = null;
+  let overlay = null, headMark = null, closeBtn = null, langSeg = null, toasts = null, scrollRaf = null;
   const entries = [], byId = new Map(), pending = new Map();
 
   const isOn = (m) => Boolean(safe(() => m.isEnabled?.()));
@@ -184,6 +184,35 @@ export function createShell(mods = [], deps = {}) {
     sa(root, 'data-xtb-fab', '');
   }
 
+  const syncLangSeg = () => {
+    if (!langSeg) return;
+    langSeg.setValue(isZh(win?.navigator, doc) ? 'zh' : 'en');
+    sa(langSeg.el, 'aria-label', L('界面语言', 'Language'));
+  };
+
+  function applyLang() {
+    syncLangSeg();
+    sa(closeBtn, 'aria-label', L('关闭', 'Close'));
+    sa(topBtn, 'aria-label', L('回到顶部', 'Back to top'));
+    sa(fabEl, 'aria-label', L('打开 Xtoolbox (Alt+X)', 'Open Xtoolbox (Alt+X)'));
+    for (const { mod, navItem, sw, pane, paneHead } of entries) {
+      const label = mod.name || mod.id;
+      const lblEl = navItem.querySelector('.xtb-sidenav__label');
+      if (lblEl) lblEl.textContent = label;
+      sa(sw.input, 'aria-label', L(`启用${label}`, `Enable ${label}`));
+      const titleEl = paneHead.querySelector('.xtb-pane__title');
+      if (titleEl) titleEl.textContent = label;
+      const desc = mod.desc;
+      const descEl = paneHead.querySelector('.xtb-pane__desc');
+      if (desc) {
+        if (descEl) descEl.textContent = desc;
+        else paneHead.querySelector('.xtb-pane__titles')?.appendChild(h('p', 'xtb-pane__desc', desc));
+      } else if (descEl) rm(descEl);
+      safe(() => mod.buildPane?.(pane));
+      safe(() => mod.onLangChange?.());
+    }
+  }
+
   function buildModal() {
     const sidenav = h('nav', { class: 'xtb-sidenav', role: 'tablist', 'aria-orientation': 'vertical' });
     const body = h('div', 'xtb-modal__body', sidenav);
@@ -212,12 +241,23 @@ export function createShell(mods = [], deps = {}) {
       entries.push(e); byId.set(mod.id, e);
     }
 
+    langSeg = buildSegmented(null, {
+      ariaLabel: L('界面语言', 'Language'),
+      value: isZh(win?.navigator, doc) ? 'zh' : 'en',
+      options: [{ label: '中文', value: 'zh' }, { label: 'EN', value: 'en' }],
+      doc,
+      onChange: (next) => { setLang(next, store); applyLang(); }
+    });
+    langSeg.el.classList.add('xtb-lang');
+    closeBtn = btn({ class: 'xtb-iconbtn', 'aria-label': L('关闭', 'Close'), onClick: closeModal }, svg('close'));
+
     return h('div', { class: 'xtb-overlay xtb-ui', onClick: (e) => e.target === overlay && closeModal() },
       h('section', { class: 'xtb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'xtb-title' },
         h('header', 'xtb-modal__header',
           h('div', 'xtb-brand', headMark = mark(), h('span', { class: 'xtb-brand__name', id: 'xtb-title' }, 'Xtoolbox')),
+          langSeg.el,
           h('span', 'xtb-kbd', h('kbd', null, 'Alt'), h('kbd', null, 'X')),
-          btn({ class: 'xtb-iconbtn', 'aria-label': L('关闭', 'Close'), onClick: closeModal }, svg('close'))
+          closeBtn
         ), body
       )
     );
@@ -272,7 +312,7 @@ export function createShell(mods = [], deps = {}) {
     if (dead) return;
     if (!mounted) mount();
     if (!overlay) return;
-    syncTheme(); mountBody(overlay); syncNavActive();
+    syncTheme(); mountBody(overlay); syncNavActive(); syncLangSeg();
     byId.has(tabId) ? selectTab(tabId) : !curTab && selectTab(entries[0]?.mod.id, false);
     if (!isOpen) setOpen(true);
   }
@@ -298,6 +338,7 @@ export function createShell(mods = [], deps = {}) {
     if (dead || !doc) return;
     if (mounted) return refresh();
     mounted = true;
+    syncLangCache(store);
     injectStyle('xtb-ui-styles', XTB_CSS, doc);
     syncTheme();
     mountBody(overlay = buildModal());
@@ -326,9 +367,10 @@ export function createShell(mods = [], deps = {}) {
     if (isOpen) closeModal();
     dead = true; mounted = false; scrollRaf = null;
     scope.dispose();
+    if (store !== defStore) syncLangCache(defStore);
     sa(doc?.documentElement, 'data-xtb-fab', null);
     [fabEl, navEl, topBtn, overlay, toasts].forEach(rm);
-    navEl = fabEl = fabMark = topBtn = overlay = headMark = toasts = null;
+    navEl = fabEl = fabMark = topBtn = overlay = headMark = closeBtn = langSeg = toasts = null;
     entries.length = 0; byId.clear(); pending.clear();
   }
 

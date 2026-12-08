@@ -939,3 +939,139 @@ test('集成校验：挂载真实 4 大模块后全部面板保留 .xtb-pane__he
   shell.destroy();
   routeBus.destroy();
 });
+
+test('控制中心顶栏 .xtb-lang 切换 EN / 中文：即时刷新全部 4 模块、保留 banner 与 activeTab、viewer 不重复堆叠', () => {
+  const env = createFakeDom({ bodyBg: 'rgb(0, 0, 0)' });
+  env.doc.documentElement.setAttribute('lang', 'zh-CN');
+  env.addPrimaryNav({ width: 250 });
+
+  // 预挂一个推文内快速屏蔽按钮，验证 xblock.onLangChange() 即时刷新其 title / aria-label
+  const qbBtn = env.doc.createElement('button');
+  qbBtn.className = 'xtb-qb-btn';
+  qbBtn.title = '屏蔽此用户';
+  qbBtn.setAttribute('aria-label', '屏蔽此用户');
+  env.doc.body.appendChild(qbBtn);
+
+  const store = createStorage(createMockStorage({
+    [STORAGE_KEYS.UI_STATE]: JSON.stringify({ activeTab: 'viewer' })
+  }));
+  const histEnv = createMockHistoryEnv('https://x.com/home');
+  const routeBus = createRouter(histEnv.pageWindow, histEnv.win);
+  routeBus.start();
+
+  const langEvents = [];
+  const realMods = [
+    createMinimalModule(),
+    createShortMediaModule(),
+    createViewerModule({ storage: store, router: routeBus }),
+    createXBlockModule()
+  ].map((m) => {
+    const orig = m.onLangChange;
+    return Object.defineProperties(
+      {
+        ...m,
+        onLangChange: () => {
+          langEvents.push(m.id);
+          orig?.call(m);
+        }
+      },
+      {
+        name: { get: () => m.name, enumerable: true },
+        desc: { get: () => m.desc, enumerable: true }
+      }
+    );
+  });
+
+  const shell = createShell(realMods, { doc: env.doc, win: env.win, storage: store, router: routeBus });
+  shell.mount();
+  shell.openModal();
+
+  // 预挂一条 banner，验证切换语言不会冲掉 paneHead 或 banner
+  shell.host.showBanner('block', { id: 'keep-me', text: 'sync notice' });
+
+  // .xtb-lang 位于 .xtb-brand 与 .xtb-kbd 之间
+  const header = env.doc.querySelector('.xtb-modal__header');
+  const langSeg = header.querySelector('.xtb-lang');
+  assert.ok(langSeg, '.xtb-lang should exist in modal header');
+  const hKids = header.children;
+  assert.equal(hKids[0].classList.contains('xtb-brand'), true);
+  assert.equal(hKids[1], langSeg);
+  assert.equal(hKids[2].classList.contains('xtb-kbd'), true);
+
+  const [zhOpt, enOpt] = langSeg.children;
+  assert.equal(zhOpt.textContent, '中文');
+  assert.equal(enOpt.textContent, 'EN');
+  assert.equal(zhOpt.getAttribute('aria-checked'), 'true');
+  assert.equal(enOpt.getAttribute('aria-checked'), 'false');
+
+  // 切换到 EN
+  enOpt.click();
+  assert.equal(enOpt.getAttribute('aria-checked'), 'true');
+  assert.equal(zhOpt.getAttribute('aria-checked'), 'false');
+  assert.equal(langSeg.getAttribute('aria-label'), 'Language');
+  assert.deepEqual(store.getJson(STORAGE_KEYS.UI_STATE), { activeTab: 'viewer', lang: 'en' });
+  assert.deepEqual(langEvents, ['minimal', 'media', 'viewer', 'block']);
+
+  // 壳层控件 aria-label 更新为英文
+  assert.equal(header.querySelector('.xtb-iconbtn').getAttribute('aria-label'), 'Close');
+  assert.equal(env.doc.querySelector('.xtb-scrolltop').getAttribute('aria-label'), 'Back to top');
+
+  // 4 个模块侧栏标签、开关 aria-label、面板标题/描述与控件刷新为英文
+  const expectedEn = {
+    minimal: ['Minimal Layout', 'Timeline width'],
+    media: ['Compact Media', 'Max media height'],
+    viewer: ['Image Viewer', 'Controls'],
+    block: ['Keyword Filter', 'Add']
+  };
+  for (const [id, [label, needle]] of Object.entries(expectedEn)) {
+    const navItem = env.doc.querySelector(`.xtb-sidenav__item[data-tab="${id}"]`);
+    const pane = env.doc.querySelector(`.xtb-pane[data-pane="${id}"]`);
+    assert.equal(navItem.querySelector('.xtb-sidenav__label').textContent, label);
+    assert.equal(navItem.querySelector('input').getAttribute('aria-label'), `Enable ${label}`);
+    assert.equal(pane.querySelector('.xtb-pane__title').textContent, label);
+    assert.ok(pane.querySelector('.xtb-pane__desc').textContent.length > 0);
+    assert.ok(pane.textContent.includes(needle), `${id} pane should render English text "${needle}"`);
+  }
+
+  // viewer 不会重复堆叠 .xtb-section；block 保留 paneHead 与 banner
+  const viewerPane = env.doc.querySelector('.xtb-pane[data-pane="viewer"]');
+  assert.equal(viewerPane.querySelectorAll('.xtb-section').length, 1);
+  const blockPane = env.doc.querySelector('.xtb-pane[data-pane="block"]');
+  assert.equal(blockPane.children[0].classList.contains('xtb-pane__head'), true);
+  assert.equal(blockPane.children[1].classList.contains('xtb-banner'), true);
+
+  // xblock.onLangChange 刷新页面已挂 .xtb-qb-btn
+  assert.equal(qbBtn.title, 'Filter user');
+  assert.equal(qbBtn.getAttribute('aria-label'), 'Filter user');
+
+  // 切换回 中文
+  zhOpt.click();
+  assert.equal(zhOpt.getAttribute('aria-checked'), 'true');
+  assert.equal(enOpt.getAttribute('aria-checked'), 'false');
+  assert.equal(langSeg.getAttribute('aria-label'), '界面语言');
+  assert.deepEqual(store.getJson(STORAGE_KEYS.UI_STATE), { activeTab: 'viewer', lang: 'zh' });
+  assert.equal(header.querySelector('.xtb-iconbtn').getAttribute('aria-label'), '关闭');
+  assert.equal(env.doc.querySelector('.xtb-scrolltop').getAttribute('aria-label'), '回到顶部');
+
+  const expectedZh = {
+    minimal: ['极简布局', '时间线宽度'],
+    media: ['媒体压缩', '最大媒体高度'],
+    viewer: ['看图增强', '交互说明'],
+    block: ['关键词屏蔽', '添加']
+  };
+  for (const [id, [label, needle]] of Object.entries(expectedZh)) {
+    const navItem = env.doc.querySelector(`.xtb-sidenav__item[data-tab="${id}"]`);
+    const pane = env.doc.querySelector(`.xtb-pane[data-pane="${id}"]`);
+    assert.equal(navItem.querySelector('.xtb-sidenav__label').textContent, label);
+    assert.equal(navItem.querySelector('input').getAttribute('aria-label'), `启用${label}`);
+    assert.equal(pane.querySelector('.xtb-pane__title').textContent, label);
+    assert.ok(pane.textContent.includes(needle), `${id} pane should render Chinese text "${needle}"`);
+  }
+
+  assert.equal(viewerPane.querySelectorAll('.xtb-section').length, 1);
+  assert.equal(qbBtn.title, '屏蔽此用户');
+  assert.equal(qbBtn.getAttribute('aria-label'), '屏蔽此用户');
+
+  shell.destroy();
+  routeBus.destroy();
+});

@@ -130,6 +130,7 @@ function addObs(scope, isRO, cb, targets) {
 }
 function buildPane(pane) {
   if (!pane) return;
+  for (const s of [...(pane.querySelectorAll?.('.xtb-section') || [])]) s.parentNode?.removeChild(s);
   const R = 'xtb-row', sec = buildSection(pane, L('交互说明', 'Controls')), h = (t, c, ...k) => el(t, { $doc: pane, class: c }, ...k);
   for (const [zl, elab, zh, eh] of [
     ['滚轮缩放', 'Scroll to zoom', '滚轮缩放图片。', 'Scroll to zoom.'],
@@ -142,7 +143,7 @@ function buildPane(pane) {
 export function createViewerModule({ storage: store = defStore, router: routeBus = defRouter } = {}) {
   const [mSc, sSc, wSc, dSc] = [0, 0, 0, 0].map(createScope);
   let enabled = store.get(STORAGE_KEYS.VIEWER_ENABLED) !== '0';
-  let inited, dead, active, menuOpen, paused, waiting, noClick, modEl, curEl, dragEl, xfEl, dragRaf, bar, zoomEl;
+  let inited, dead, active, menuOpen, paused, waiting, noClick, modEl, curEl, dragEl, xfEl, dragRaf, bar, zoomEl, barBtns = [];
   let st = initState(), lastHref = loc()?.href || '', timers = {}, baseXf = new WeakMap(), lifted = new WeakSet(), sbBg = new WeakMap();
   const saved = new Map(), hidSibs = new Set(), ovNodes = new Set();
 
@@ -327,12 +328,27 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     applyXf(0);
   }
 
+  function syncBarLang() {
+    if (!bar) return;
+    bar.setAttribute('aria-label', L('看图增强工具栏', 'Image viewer toolbar'));
+    for (const [b, zh, en] of barBtns) {
+      const t = L(zh, en);
+      b.setAttribute('aria-label', t);
+      b.title = t;
+    }
+  }
   function ensureBar() {
     if (bar?.isConnected) return;
     const B = 'xtb-viewerbar', doc = document, old = q(doc, `.${B}`);
     if (old && old !== bar) try { old.remove(); } catch {}
     const stop = (e) => e.stopPropagation();
-    const btn = (ic, zh, en, fn) => { const t = L(zh, en); return el('button', { type: 'button', class: `${B}__btn`, 'aria-label': t, title: t, onClick: (e) => (stop(e), fn()) }, createSvgEl(ic, '', doc)); };
+    barBtns = [];
+    const btn = (ic, zh, en, fn) => {
+      const t = L(zh, en);
+      const b = el('button', { type: 'button', class: `${B}__btn`, 'aria-label': t, title: t, onClick: (e) => (stop(e), fn()) }, createSvgEl(ic, '', doc));
+      barBtns.push([b, zh, en]);
+      return b;
+    };
     const sep = () => el('span', { class: `${B}__sep`, 'aria-hidden': 'true' });
     zoomEl = el('span', { class: `${B}__zoom` });
     bar = el('div', { class: B, role: 'toolbar', 'aria-label': L('看图增强工具栏', 'Image viewer toolbar'), hidden: true, onClick: stop },
@@ -433,6 +449,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     init() { if (!inited && !dead) { inited = 1; mSc.add(routeBus.onChange(onRoute)); onRoute(); } },
     tick() { if (enabled && !dead) !onPhoto() ? (active || waiting) && leave() : (!active || !modEl?.isConnected) && sync(); },
     onMenuToggle(open) { if ((menuOpen = Boolean(open)) && st.drag) endDrag(); syncBar(); },
-    destroy() { dead = 1; leave(); mSc.dispose(); try { bar?.remove(); } catch {} bar = zoomEl = null; }
+    onLangChange: syncBarLang,
+    destroy() { dead = 1; leave(); mSc.dispose(); try { bar?.remove(); } catch {} bar = zoomEl = null; barBtns = []; }
   };
 }

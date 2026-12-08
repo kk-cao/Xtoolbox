@@ -1,57 +1,59 @@
 # Xtoolbox
 
-为 X (Twitter) 打造的独立模块化油猴效率工具箱（`v1.2.1`）。原生融入 X 左侧导航栏（无悬浮球干扰），支持 `Alt+X` 唤起居中毛玻璃控制中心，自动跟随 X 纯黑、暗蓝与浅色三套主题，并随页面语言切换中英文界面。
+English | [简体中文](./README.zh-CN.md)
 
-## 界面预览
+A standalone, modular Userscript productivity toolkit for X (Twitter) (`v1.3.0`). Natively integrated into the X left navigation bar (no intrusive floating orb), press `Alt+X` to open the centered frosted-glass Control Center. Automatically adapts to X's Black, Dim, and Light themes, follows the page language by default, and lets you manually switch between **中文 / EN** right from the Control Center header.
 
-| 极简布局（纯黑主题 + 精简图标侧栏） | 媒体压缩（浅色主题 + 原生宽侧栏入口） |
+## Screenshots
+
+| Minimal Layout (Dark Theme + Icon-Only Sidebar) | Compact Media (Light Theme + Full Sidebar Entry) |
 | :---: | :---: |
-| ![极简布局 · 纯黑主题](./docs/screenshots/minimal-dark.png) | ![媒体压缩 · 浅色主题](./docs/screenshots/media-light.png) |
+| ![Minimal Layout · Dark Theme](./docs/screenshots/minimal-dark.png) | ![Compact Media · Light Theme](./docs/screenshots/media-light.png) |
 
-| 关键词屏蔽（纯黑主题） | 看图增强（暗蓝主题） |
+| Keyword Filter (Dark Theme) | Image Viewer (Dim Theme) |
 | :---: | :---: |
-| ![关键词屏蔽 · 纯黑主题](./docs/screenshots/filter-dark.png) | ![看图增强 · 暗蓝主题](./docs/screenshots/viewer-dim.png) |
+| ![Keyword Filter · Dark Theme](./docs/screenshots/filter-dark.png) | ![Image Viewer · Dim Theme](./docs/screenshots/viewer-dim.png) |
 
-## 核心模块
+## Core Modules
 
-- **极简布局**：隐藏右侧栏（保留搜索框）、推广内容、话题推荐与杂项导航，自定义时间线栏宽（600 / 800 / 1000 px），内置多档窄屏响应式适配。
-- **媒体压缩**：限制时间线、评论区与卡片封面高度，提供完整适应 / 铺满裁切模式、滑块实时调节、悬停原图预览以及禁止视频自动播放。
-- **看图增强**：大图查看页支持滚轮缩放、鼠标拖拽、90° 旋转与一键重置，底部固定暗玻璃工具栏按需挂载并自动避让底部操作栏。
-- **关键词屏蔽**：本地过滤关键词、正则表达式与指定用户，支持推文行内一键屏蔽与可选 WebDAV 云同步（凭据独立存于油猴隔离存储）。默认词库为空，规则完全由用户自主管理。
+- **Minimal Layout**: Hides the right sidebar (while keeping the search box), promoted posts, topic suggestions, and unused nav clutter; customizable timeline width (`600 / 800 / 1000 px`) with multi-breakpoint responsive layout support.
+- **Compact Media**: Caps media heights across timelines, replies, and link/article covers, with Contain / Cover fit modes, real-time height slider, hover full-image preview, and video autoplay blocking.
+- **Image Viewer**: Enhances X photo modals with mouse-wheel zoom, drag-to-pan, 90° rotation, and one-click reset via an on-demand dark frosted toolbar that automatically avoids the bottom action bar.
+- **Keyword Filter**: Locally filters posts by keyword, regular expression, or username, with inline one-click quick-block buttons and optional WebDAV cloud sync (credentials isolated in Userscript GM storage). Ships with an empty rule list—fully under your control.
 
-## 安装使用
+## Installation & Usage
 
-1. 安装 Tampermonkey 或 Violentmonkey 浏览器扩展。
-2. 点击直接安装：[一键安装 xtoolbox.user.js](https://github.com/kk-cao/Xtoolbox/releases/latest/download/xtoolbox.user.js)（历史版本见 [Releases](https://github.com/kk-cao/Xtoolbox/releases)，安装后脚本支持自动检查更新）。
-3. 打开或刷新 `https://x.com` / `https://twitter.com`，点击左侧导航栏中的 **Xtoolbox** 入口，或按 `Alt+X` 呼出控制中心按需开启模块。
+1. Install the Tampermonkey or Violentmonkey browser extension.
+2. One-click install: [Install xtoolbox.user.js](https://github.com/kk-cao/Xtoolbox/releases/latest/download/xtoolbox.user.js) (see [Releases](https://github.com/kk-cao/Xtoolbox/releases) for past versions; automatic update checks are built in).
+3. Open or refresh `https://x.com` or `https://twitter.com`, click **Xtoolbox** in the left navigation bar, or press `Alt+X` to open the Control Center, toggle modules on demand, or switch UI language (`中文 / EN`) in the header.
 
-## 开发与测试
+## Development & Testing
 
-环境要求：Node.js 20+，唯一开发依赖为 `esbuild`。
+Requirements: Node.js 20+. The only dev dependency is `esbuild`.
 
 ```bash
-npm install          # 安装 esbuild
-npm run build        # 打包 dist/xtoolbox.user.js 与 dist/xtoolbox.meta.js
-npm run build:watch  # 监听源码变更自动重建
-npm test             # 运行全部 7 套 Node 原生单测
-npm run check        # 全量构建并运行全部单测与产物烟雾校验
+npm install          # Install esbuild
+npm run build        # Build dist/xtoolbox.user.js and dist/xtoolbox.meta.js
+npm run build:watch  # Watch source files and rebuild automatically
+npm test             # Run all 7 native Node unit test suites
+npm run check        # Full build + unit tests + bundle smoke checks
 ```
 
-## 目录结构
+## Directory Structure
 
 ```text
 Xtoolbox/
-├─ docs/screenshots/         # README 展示截图
-├─ scripts/build.mjs         # esbuild 打包脚本（非压缩 IIFE 与语法自检）
+├─ docs/screenshots/         # README preview screenshots
+├─ scripts/build.mjs         # esbuild bundler (readable IIFE + syntax verification)
 ├─ src/
-│  ├─ meta.js                # UserScript 元数据与自动更新源定义
-│  ├─ index.js               # 顶层守卫、模块装配与前台节流调度
-│  ├─ core/                  # shared.js（存储/样式保活/图标/控件）与 router.js
-│  ├─ ui/                    # tokens.css.js（主题 Token）与 shell.js（外壳与控制中心）
-│  └─ modules/               # minimal / short-media / viewer / xblock 四大业务模块
-└─ tests/                    # 7 套零依赖原生单元测试与产物烟雾校验
+│  ├─ meta.js                # UserScript metadata & auto-update URLs
+│  ├─ index.js               # Top-level guards, module wiring & throttled scheduler
+│  ├─ core/                  # shared.js (storage/style keeper/i18n/icons/controls) & router.js
+│  ├─ ui/                    # tokens.css.js (theme tokens) & shell.js (entry & Control Center)
+│  └─ modules/               # minimal / short-media / viewer / xblock feature modules
+└─ tests/                    # 7 zero-dependency native unit & bundle smoke test suites
 ```
 
-## 许可与致谢
+## License & Acknowledgments
 
-本项目基于 [MIT License](./LICENSE) 开源；功能灵感参考自 MIT 协议项目 `X 轻净工具箱`。
+Open-sourced under the [MIT License](./LICENSE). Feature ideas were inspired by the MIT-licensed project `X 轻净工具箱`.

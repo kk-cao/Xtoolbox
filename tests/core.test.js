@@ -16,6 +16,12 @@ import {
   createStorage,
   createGmStorage,
   detectIsZh,
+  normalizeLang,
+  getLang,
+  setLang,
+  syncLangCache,
+  isZh,
+  L,
   el,
   createScope,
   buildSection,
@@ -286,6 +292,57 @@ test('detectIsZh: checks html[lang], navigator.language, and navigator.languages
   assert.equal(detectIsZh({ language: '', languages: ['zh-HK', 'en'] }, null), true);
   assert.equal(detectIsZh({ language: 'ja-JP', languages: ['ja-JP', 'en-US'] }, null), false);
   assert.equal(detectIsZh(null, null), false);
+});
+
+test('i18n lang override: normalizeLang, getLang, setLang, syncLangCache, isZh & L', () => {
+  assert.equal(normalizeLang('zh'), 'zh');
+  assert.equal(normalizeLang('en'), 'en');
+  assert.equal(normalizeLang('auto'), 'auto');
+  assert.equal(normalizeLang('ZH'), 'auto');
+  assert.equal(normalizeLang('ja'), 'auto');
+  assert.equal(normalizeLang(null), 'auto');
+  assert.equal(normalizeLang(undefined), 'auto');
+
+  const zhDoc = { documentElement: { lang: 'zh-CN' } };
+  const enDoc = { documentElement: { lang: 'en' } };
+  const zhNav = { language: 'zh-CN' };
+  const enNav = { language: 'en-US' };
+
+  const store = createStorage(createMockStorage({
+    [STORAGE_KEYS.UI_STATE]: JSON.stringify({ activeTab: 'media' })
+  }));
+
+  try {
+    // 未设置 lang 时为 auto，不写盘且跟随页面语言
+    assert.equal(getLang(store), 'auto');
+    assert.equal(syncLangCache(store), 'auto');
+    assert.deepEqual(store.getJson(STORAGE_KEYS.UI_STATE), { activeTab: 'media' });
+    assert.equal(isZh(enNav, zhDoc), true);
+    assert.equal(isZh(zhNav, enDoc), false);
+
+    // 强制英文：覆盖页面中文检测并保留 activeTab
+    assert.equal(setLang('en', store), 'en');
+    assert.equal(getLang(store), 'en');
+    assert.equal(getLang(), 'en');
+    assert.equal(isZh(zhNav, zhDoc), false);
+    assert.equal(L('中文', 'English'), 'English');
+    assert.deepEqual(store.getJson(STORAGE_KEYS.UI_STATE), { activeTab: 'media', lang: 'en' });
+
+    // 强制中文：覆盖页面英文检测并保留 activeTab
+    assert.equal(setLang('zh', store), 'zh');
+    assert.equal(getLang(store), 'zh');
+    assert.equal(isZh(enNav, enDoc), true);
+    assert.equal(L('中文', 'English'), '中文');
+    assert.deepEqual(store.getJson(STORAGE_KEYS.UI_STATE), { activeTab: 'media', lang: 'zh' });
+
+    // 切回 auto：同样持久化 'auto' 且恢复跟随 detectIsZh
+    assert.equal(setLang('auto', store), 'auto');
+    assert.deepEqual(store.getJson(STORAGE_KEYS.UI_STATE), { activeTab: 'media', lang: 'auto' });
+    assert.equal(isZh(enNav, zhDoc), true);
+    assert.equal(isZh(zhNav, enDoc), false);
+  } finally {
+    syncLangCache();
+  }
 });
 
 test('constants, brand mark, icons, style injection & meta banner contract', () => {
