@@ -1,6 +1,6 @@
 import {
   L, STORAGE_KEYS, Z_INDEX, buildSection, buildSegmentedRow, buildSliderRow, buildSwitchRow,
-  createScope, el, injectStyle, pageWindow, patchPageMethod, storage
+  createScope, el, injectStyle, isMediaModalPath, pageWindow, patchPageMethod, storage
 } from '../../core/shared.js';
 import { router } from '../../core/router.js';
 
@@ -13,7 +13,6 @@ const PH = "a[href*='/photo/']", ART_L = ["a[href*='/article/']", "a[href*='/i/a
 const TONE = "div[style*='--article-tone']", MAIN_ART = 'main article:not(article article)';
 const MODALS = ['#layers', '[role="dialog"]', '[aria-modal="true"]'], FS = [':fullscreen', ':-webkit-full-screen'];
 const VIDEO_SEL = `${VP}, ${VC}`, MODAL_SEL = MODALS.join(', '), COVER_SEL = `${CL}, ${AC1}, ${AC2}, ${TONE}`;
-const MODAL_ROUTE_RE = /^\/[^/]+\/(?:status\/\d+\/(?:photo|video)(?:\/\d+)?|photo|header_photo)\/?$/;
 const BAKED = Object.freeze({
   height: DEF_H, fitMode: true, timeline: true, comments: true,
   noAutoplay: true, detailFull: true, cards: true, hoverPreview: true, enabled: false
@@ -137,7 +136,7 @@ export function createShortMediaModule(deps = {}) {
   const inFs = (n) => { const f = fsEl(); return Boolean(f && (f === n || f.contains?.(n))); };
   const setHVar = (h) => rt()?.style.setProperty(H_VAR, `${clampH(h)}px`);
   const path = () => { try { return win?.location?.pathname || pw?.location?.pathname || ''; } catch { return ''; } };
-  const canPrev = () => st.enabled && st.hoverPreview && !MODAL_ROUTE_RE.test(path());
+  const canPrev = () => st.enabled && st.hoverPreview && !isMediaModalPath(path());
   const stopObs = () => { try { obs?.disconnect(); } catch {} obs = oMain = null; };
   const stopRun = () => { hidePrev(); offR?.(); offR = null; stopObs(); };
 
@@ -187,7 +186,7 @@ export function createShortMediaModule(deps = {}) {
     const arts = qAll(MAIN_ART);
     if (!st.enabled) { for (const a of arts) a.classList.remove(C_SKIP); return; }
     const p = path();
-    if (MODAL_ROUTE_RE.test(p)) return;
+    if (isMediaModalPath(p)) return;
     lastPath = p;
     const id = p.match(/\/status\/(\d+)/)?.[1] || null;
     for (let i = 0; i < arts.length; i++) {
@@ -325,7 +324,7 @@ export function createShortMediaModule(deps = {}) {
       hidePrev();
       if (!st.enabled) return;
       const p = path();
-      if (MODAL_ROUTE_RE.test(p)) return;
+      if (isMediaModalPath(p)) return;
       if (p !== lastPath) { lastPath = p; connectObs(); schedule(); }
     }));
     if (st.enabled) { connectObs(); schedule(); }

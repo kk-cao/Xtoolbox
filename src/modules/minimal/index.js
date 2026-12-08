@@ -1,5 +1,5 @@
 import {
-  STORAGE_KEYS, injectStyle, ensureHideStyles, resolveTweetContainer,
+  STORAGE_KEYS, injectStyle, ensureHideStyles, resolveTweetContainer, isMediaModalPath,
   storage, L, createScope, buildSection, buildSwitchRow, buildSegmentedRow
 } from '../../core/shared.js';
 import { router } from '../../core/router.js';
@@ -573,7 +573,10 @@ export function createMinimalModule() {
     syncRuntime();
     if (!bound) {
       bound = true;
-      scope.add(router.onChange(() => { if (enabled) { syncPageType(); runHides(); } }));
+      scope.add(router.onChange(() => {
+        if (!enabled || isMediaModalPath(getWin()?.location?.pathname)) return;
+        syncPageType(); runHides();
+      }));
       scope.on(getWin(), 'resize', () => { if (enabled) resizeRaf.go(); }, { passive: true });
       scope.add(() => { bound = false; });
     }

@@ -56,6 +56,8 @@ export const pageWindow = getPageWindow();
 export const isTopFrame = (win = typeof window !== 'undefined' ? window : null) => {
   try { return Boolean(win && win.top === win.self); } catch { return false; }
 };
+const MEDIA_MODAL_RE = /^\/[^/]+\/(?:status\/\d+\/(?:photo|video)(?:\/\d+)?|photo|header_photo)\/?$/;
+export const isMediaModalPath = (p) => typeof p === 'string' && MEDIA_MODAL_RE.test(p.split(/[?#]/, 1)[0]);
 
 export function whenBody(cb, doc = defDoc()) {
   if (!doc || !fnOf(cb)) return () => {};

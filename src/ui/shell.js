@@ -1,6 +1,6 @@
 import XTB_CSS from './tokens.css.js';
 import {
-  STORAGE_KEYS, createSvgEl, createBrandMark, injectStyle,
+  STORAGE_KEYS, createSvgEl, createBrandMark, injectStyle, isMediaModalPath,
   storage as defStore, L, el, createScope, buildSwitch
 } from '../core/shared.js';
 import { router as defRouter } from '../core/router.js';
@@ -315,7 +315,10 @@ export function createShell(mods = [], deps = {}) {
 
     scope.on(doc, 'keydown', onKeyDown, true);
     scope.on(win, 'scroll', onScroll, { passive: true });
-    scope.add(router?.onChange?.(() => !dead && (syncTheme(), ensureEntry(), syncNavActive())));
+    scope.add(router?.onChange?.(() => {
+      if (dead || (navEl?.isConnected && isMediaModalPath(win?.location?.pathname))) return;
+      syncTheme(); ensureEntry(); syncNavActive();
+    }));
   }
 
   function destroy() {

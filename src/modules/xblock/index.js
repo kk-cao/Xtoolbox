@@ -1,5 +1,5 @@
 import {
-  STORAGE_KEYS, createSvgEl, ensureHideStyles, resolveTweetContainer,
+  STORAGE_KEYS, createSvgEl, ensureHideStyles, resolveTweetContainer, isMediaModalPath,
   storage, gmStorage, L, el, createScope, buildSection, buildSegmented, buildSwitchRow
 } from '../../core/shared.js';
 import { router } from '../../core/router.js';
@@ -372,7 +372,10 @@ export function createXBlockModule() {
         if (typeof window !== 'undefined') rtScope.on(window, 'storage', (e) => {
           if (e && (e.key === K_RULES || e.key === null)) { sync(); refresh(true); }
         });
-        rtScope.add(router.onChange(() => ensureObs(true)));
+        rtScope.add(router.onChange(() => {
+          if (obsMain?.isConnected && isMediaModalPath(globalThis.location?.pathname)) return;
+          ensureObs(true);
+        }));
       }
       if (on) { ensureObs(); checkCloud(); }
     },

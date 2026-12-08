@@ -1104,3 +1104,192 @@ test('createViewerModule: liftUI batches reads before writes and caches lifted b
     else globalThis.location = prevLoc;
   }
 });
+
+test('createViewerModule: switching zoomed photo within same modal resets media only, preserves lifted UI, and lifts new prev arrow', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+
+  const dom = createMiniDom('https://x.com/u/status/20/photo/1');
+  const hist = createMockHistoryEnv('https://x.com/u/status/20/photo/1');
+  const routeBus = createRouter(hist.pageWindow, hist.win);
+  routeBus.start();
+
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  globalThis.location = dom.locationObj;
+
+  const modal = dom.makeEl('div', {
+    attrs: { role: 'dialog', 'aria-modal': 'true' },
+    rect: { left: 0, top: 0, width: 1400, height: 900 }
+  });
+  const layoutRow = dom.makeEl('div', { rect: { left: 0, top: 0, width: 1400, height: 900 } });
+  const stage = dom.makeEl('div', {
+    rect: { left: 0, top: 0, width: 1000, height: 900 },
+    computed: { opacity: '1', visibility: 'visible', display: 'block', position: 'relative', overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden', backgroundColor: 'transparent' }
+  });
+  const closeBtn = dom.makeEl('button', {
+    attrs: { 'data-testid': 'app-bar-close' },
+    rect: { left: 20, top: 20, width: 36, height: 36 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'block', backgroundColor: 'transparent' }
+  });
+  stage.appendChild(closeBtn);
+
+  const track = dom.makeEl('div', {
+    rect: { left: 0, top: 0, width: 1000, height: 900 },
+    computed: { opacity: '1', visibility: 'visible', display: 'block', position: 'relative', overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden', backgroundColor: 'transparent' }
+  });
+  const slide1 = dom.makeEl('div', {
+    rect: { left: 200, top: 150, width: 600, height: 600 },
+    computed: { opacity: '1', visibility: 'visible', display: 'block', position: 'relative', overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden', backgroundColor: 'transparent' }
+  });
+  const img1 = dom.makeEl('img', {
+    attrs: { src: 'https://pbs.twimg.com/media/s1.jpg' },
+    rect: { left: 200, top: 150, width: 600, height: 600 }
+  });
+  slide1.appendChild(img1);
+
+  const slide2 = dom.makeEl('div', { rect: { left: 1600, top: 150, width: 600, height: 600 } });
+  const img2 = dom.makeEl('img', {
+    attrs: { src: 'https://pbs.twimg.com/media/s2.jpg' },
+    rect: { left: 1600, top: 150, width: 600, height: 600 }
+  });
+  slide2.appendChild(img2);
+  track.appendChild(slide1);
+  track.appendChild(slide2);
+  stage.appendChild(track);
+
+  const actionGroup = dom.makeEl('div', {
+    attrs: { role: 'group' },
+    rect: { left: 250, top: 848, width: 500, height: 40 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'flex', backgroundColor: 'transparent' }
+  });
+  actionGroup.appendChild(dom.makeEl('button', {
+    attrs: { 'data-testid': 'like' },
+    rect: { left: 480, top: 852, width: 32, height: 32 }
+  }));
+  stage.appendChild(actionGroup);
+
+  const sb = dom.makeEl('div', {
+    attrs: { 'data-testid': 'sidebarColumn' },
+    rect: { left: 1020, top: 0, width: 380, height: 900 },
+    computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'block', backgroundColor: 'rgb(21, 32, 43)' }
+  });
+
+  layoutRow.appendChild(stage);
+  layoutRow.appendChild(sb);
+  modal.appendChild(layoutRow);
+  dom.layers.appendChild(modal);
+
+  // Spy UI style mutations & layout reads on lifted modal UI nodes + zoom batch order
+  const uiStyleWrites = new Map([[sb, 0], [actionGroup, 0], [closeBtn, 0]]);
+  const btnRectReads = new Map([[closeBtn, 0]]);
+  const btnCssReads = new Map([[closeBtn, 0]]);
+  const zoomEvents = [];
+
+  for (const node of [sb, actionGroup, closeBtn]) {
+    const origSet = node.style.setProperty;
+    const origRm = node.style.removeProperty;
+    node.style.setProperty = (k, v, p) => {
+      uiStyleWrites.set(node, uiStyleWrites.get(node) + 1);
+      return origSet.call(node.style, k, v, p);
+    };
+    node.style.removeProperty = (k) => {
+      uiStyleWrites.set(node, uiStyleWrites.get(node) + 1);
+      return origRm.call(node.style, k);
+    };
+  }
+  const origCloseRect = closeBtn.getBoundingClientRect;
+  closeBtn.getBoundingClientRect = () => {
+    btnRectReads.set(closeBtn, btnRectReads.get(closeBtn) + 1);
+    return origCloseRect.call(closeBtn);
+  };
+  for (const anc of [slide1, track, stage]) {
+    const origSet = anc.style.setProperty;
+    anc.style.setProperty = (k, v, p) => {
+      if (k === 'overflow') zoomEvents.push('W:ov');
+      return origSet.call(anc.style, k, v, p);
+    };
+  }
+  const origGetCss = dom.win.getComputedStyle;
+  dom.win.getComputedStyle = (node) => {
+    if (btnCssReads.has(node)) btnCssReads.set(node, btnCssReads.get(node) + 1);
+    if (node === slide1 || node === track || node === stage) zoomEvents.push('R:ov');
+    return origGetCss(node);
+  };
+
+  const mod = createViewerModule({ storage: createStorage(createMockStorage({})), router: routeBus });
+  try {
+    mod.init();
+    const toolbar = dom.doc.querySelector('.xtb-viewerbar');
+    const zoomLabel = toolbar.children[1];
+
+    // 1. Zoom in photo 1 -> verifies batched ancestor overflow reads before writes & media-level mutations
+    zoomEvents.length = 0;
+    dom.win.dispatch('wheel', { deltaY: -120, deltaMode: 0, target: img1 });
+    assert.notEqual(slide1.style.getPropertyValue('transform'), '');
+    assert.equal(slide1.style.getPropertyValue('will-change'), 'transform');
+    assert.equal(track.style.getPropertyValue('overflow'), 'visible');
+    assert.equal(stage.style.getPropertyValue('overflow'), 'visible');
+    assert.equal(slide2.style.getPropertyValue('opacity'), '0');
+    assert.notEqual(zoomLabel.textContent, '100%');
+    const firstOvWrite = zoomEvents.indexOf('W:ov');
+    const lastOvRead = zoomEvents.lastIndexOf('R:ov');
+    assert.ok(firstOvWrite > 0 && lastOvRead < firstOvWrite, `applyXf must batch ancestor reads before writes, got: ${zoomEvents.join(',')}`);
+
+    // Snapshot counts before switching /photo/1 -> /photo/2
+    const writesBefore = new Map(uiStyleWrites);
+    const closeRectBefore = btnRectReads.get(closeBtn);
+    const closeCssBefore = btnCssReads.get(closeBtn);
+
+    // 2. Switch to /photo/2 in same modal and mount a new prev-arrow button
+    slide1._rect = { left: -1000, top: 150, width: 600, height: 600 };
+    img1._rect = { left: -1000, top: 150, width: 600, height: 600 };
+    slide2._rect = { left: 200, top: 150, width: 600, height: 600 };
+    img2._rect = { left: 200, top: 150, width: 600, height: 600 };
+    const prevBtn = dom.makeEl('button', {
+      attrs: { 'aria-label': 'Previous' },
+      rect: { left: 24, top: 430, width: 40, height: 40 },
+      computed: { position: 'static', opacity: '1', visibility: 'visible', display: 'block', backgroundColor: 'transparent' }
+    });
+    stage.appendChild(prevBtn);
+
+    dom.locationObj.href = 'https://x.com/u/status/20/photo/2';
+    hist.history.pushState({}, '', '/u/status/20/photo/2');
+    await new Promise((r) => queueMicrotask(r));
+
+    // (a) Photo 1 transform / ancestor overflow / sibling opacity / will-change cleanly restored & zoom back to 100%
+    assert.equal(slide1.style.getPropertyValue('transform'), '');
+    assert.equal(slide1.style.getPropertyValue('will-change'), '');
+    assert.equal(slide1.style.getPropertyValue('overflow'), '');
+    assert.equal(track.style.getPropertyValue('overflow'), '');
+    assert.equal(stage.style.getPropertyValue('overflow'), '');
+    assert.equal(slide2.style.getPropertyValue('opacity'), '');
+    assert.equal(slide2.style.getPropertyValue('cursor'), 'grab');
+    assert.equal(zoomLabel.textContent, '100%');
+
+    // (b) Existing modal UI (sb, actionGroup, closeBtn) never torn down or rewritten; lifted closeBtn has 0 extra rect/css reads
+    assert.equal(uiStyleWrites.get(sb), writesBefore.get(sb), 'sidebar styles must not be torn down/rebuilt on photo switch');
+    assert.equal(uiStyleWrites.get(actionGroup), writesBefore.get(actionGroup), 'actionGroup styles must not be torn down/rebuilt on photo switch');
+    assert.equal(uiStyleWrites.get(closeBtn), writesBefore.get(closeBtn), 'closeBtn styles must not be torn down/rebuilt on photo switch');
+    assert.equal(btnRectReads.get(closeBtn), closeRectBefore, 'already-lifted closeBtn must have 0 rect reads on photo switch');
+    assert.equal(btnCssReads.get(closeBtn), closeCssBefore, 'already-lifted closeBtn must have 0 css reads on photo switch');
+    assert.equal(sb.style.getPropertyValue('z-index'), '30000');
+    assert.equal(sb.style.getPropertyValue('background-color'), 'rgb(21, 32, 43)');
+    assert.equal(actionGroup.style.getPropertyValue('background'), 'rgba(15,20,25,.72)');
+    assert.equal(closeBtn.style.getPropertyValue('z-index'), '20000');
+
+    // (c) Newly mounted prev-arrow button on /photo/2 gets incrementally lifted
+    assert.equal(prevBtn.style.getPropertyValue('z-index'), '20000');
+    assert.equal(prevBtn.style.getPropertyValue('position'), 'relative');
+  } finally {
+    mod.destroy();
+    routeBus.destroy();
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevLoc === undefined) delete globalThis.location;
+    else globalThis.location = prevLoc;
+  }
+});

@@ -64,6 +64,7 @@ function sidebar(m, ex) {
   for (const h of qa(m, `${tid('sidebarColumn')},[role="complementary"],[data-viewportview="true"]`)) if (ok(h)) return h;
   const kids = m.firstElementChild?.children;
   if (kids?.length >= 2) for (const c of kids) if (ok(c) && (q(c, 'article') || box(c).left > ml + mw * .4)) return c;
+  return null;
 }
 function getDialog(ex) {
   if (typeof document === 'undefined' || typeof window === 'undefined') return [null, 0];
@@ -92,13 +93,14 @@ function actionGrp(m, sb) {
     const r = box(g);
     if (r.width > 100 && r.height > 20 && r.top > vh * .45) return g;
   }
+  return null;
 }
 function anchorX(sb, g) {
   const gr = g && box(g), sr = sb && box(sb);
   return gr?.width > 0 && gr.height > 0 ? gr.left + gr.width / 2 : sr?.left > 200 ? sr.left / 2 : null;
 }
-function centerEl(m, ex) {
-  const sb = sidebar(m, ex), [vw, vh] = vp(), cx = anchorX(sb, actionGrp(m, sb)) ?? vw / 2, cy = vh / 2;
+function centerEl(m, ex, sb = sidebar(m, ex), grp = actionGrp(m, sb)) {
+  const [vw, vh] = vp(), cx = anchorX(sb, grp) ?? vw / 2, cy = vh / 2;
   let best = null, minD = 650;
   for (const n of qa(m, MEDIA_SEL)) {
     const s = css(n);
@@ -142,7 +144,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
   let enabled = store.get(STORAGE_KEYS.VIEWER_ENABLED) !== '0';
   let inited, dead, active, menuOpen, paused, waiting, noClick, modEl, curEl, dragEl, xfEl, dragRaf, bar, zoomEl;
   let st = initState(), lastHref = loc()?.href || '', timers = {}, baseXf = new WeakMap(), lifted = new WeakSet(), sbBg = new WeakMap();
-  const saved = new Map(), hidSibs = new Set();
+  const saved = new Map(), hidSibs = new Set(), ovNodes = new Set();
 
   const canAct = () => enabled && active && !paused && !menuOpen;
   const onPhoto = () => isPhotoRoute(loc()?.pathname);
@@ -176,10 +178,10 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     }
     rec.size || saved.delete(n);
   }
-  function pickEl(m) {
+  function pickEl(m, sb, grp) {
     const reuse = curEl?.isConnected && m?.contains(curEl);
     if (reuse && (isXf(st) || st.drag)) return curEl;
-    const found = centerEl(m, curEl);
+    const found = centerEl(m, curEl, sb, grp);
     if (found && found !== curEl) { curEl && restore(curEl, 'cursor'); dragEl = null; curEl = found; }
     else if (!reuse) return null;
     if (curEl && dragEl !== curEl) {
@@ -246,8 +248,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
       lifted.add(b);
     }
   }
-  function hideSibs(t, m) {
-    const sb = sidebar(m, curEl), grp = actionGrp(m, sb);
+  function hideSibs(t, m, sb = sidebar(m, curEl), grp = actionGrp(m, sb)) {
     for (let n = t; n && n !== m && n !== document.body; n = n.parentElement) {
       for (const s of n.parentElement?.children || []) {
         if (s === n || touches(sb, s) || touches(grp, s) || s.tagName === 'BUTTON' || q(s, `${CLOSE_SEL},button[aria-label]`) || (s.tagName !== 'IMG' && !q(s, MEDIA_SEL))) continue;
@@ -275,23 +276,38 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     if (!baseXf.has(t)) { const v = gp(t.style, 'transform').trim(); baseXf.set(t, v !== 'none' ? v : ''); }
     if (!isXf(st) && !st.drag) { xfEl = null; showSibs(); return restore(t, XF_KEYS); }
     if (xfEl !== t) {
+      const sb = sidebar(m, curEl), grp = actionGrp(m, sb), ovOps = [];
       for (let i = 0, n = t; i < 9 && n && n !== m && n !== document.body; i++, n = n.parentElement) {
         const s = n.style && css(n);
         if (!s) continue;
-        if ([s.overflow, s.overflowX, s.overflowY].some((v) => v !== 'visible')) put(n, 'overflow:visible', 1);
-        if ([s.maskImage, s.webkitMaskImage, s.webkitMask].some((v) => v && v !== 'none')) put(n, 'mask:none;-webkit-mask:none');
+        const ov = [s.overflow, s.overflowX, s.overflowY].some((v) => v !== 'visible');
+        const mk = [s.maskImage, s.webkitMaskImage, s.webkitMask].some((v) => v && v !== 'none');
+        if (ov || mk) ovOps.push([n, ov, mk]);
+      }
+      for (const [n, ov, mk] of ovOps) {
+        ovNodes.add(n);
+        if (ov) put(n, 'overflow:visible', 1);
+        if (mk) put(n, 'mask:none;-webkit-mask:none');
       }
       put(t, 'will-change:transform;z-index:10000');
       if (t.tagName === 'DIV' && t.style.backgroundImage) put(t, 'background-size:contain');
-      hideSibs(t, m);
+      hideSibs(t, m, sb, grp);
       xfEl = t;
     }
     writeXf(t, smooth && !st.drag);
   }
+  function resetMedia() {
+    dSc.dispose(); dragRaf?.(); dragRaf = null; dragEl = xfEl = null;
+    showSibs();
+    ovNodes.forEach((n) => restore(n, 'overflow overflow-x overflow-y mask -webkit-mask'));
+    ovNodes.clear();
+    curEl && restore(curEl, 'transform z-index transition will-change cursor background-size');
+    curEl = null; baseXf = new WeakMap(); st = initState(); syncZoom();
+  }
   function cleanup() {
-    dSc.dispose(); dragEl = xfEl = null;
+    dSc.dispose(); dragRaf?.(); dragRaf = null; dragEl = xfEl = null;
     saved.forEach((_, n) => restore(n));
-    hidSibs.clear(); baseXf = new WeakMap(); lifted = new WeakSet(); sbBg = new WeakMap(); st = initState(); syncZoom();
+    hidSibs.clear(); ovNodes.clear(); baseXf = new WeakMap(); lifted = new WeakSet(); sbBg = new WeakMap(); st = initState(); syncZoom();
   }
   function reset() {
     st = initState(); xfEl = null; syncZoom(); showSibs();
@@ -327,7 +343,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     (doc.body || doc.documentElement).appendChild(bar);
   }
 
-  const syncUI = (m) => { pickEl(m); const sb = sidebar(m, curEl), grp = actionGrp(m, sb); liftUI(m, sb, grp); placeBar(sb, grp); };
+  const syncUI = (m) => { const sb = sidebar(m, curEl), grp = actionGrp(m, sb); pickEl(m, sb, grp); liftUI(m, sb, grp); placeBar(sb, grp); };
   function sync() {
     if (!enabled || dead) return;
     if (!onPhoto()) return leave();
@@ -399,7 +415,7 @@ export function createViewerModule({ storage: store = defStore, router: routeBus
     const href = loc()?.href || '';
     if (!enabled || !onPhoto()) return (lastHref = href, leave());
     const changed = href !== lastHref; lastHref = href;
-    changed && active && (cleanup(), curEl = null);
+    if (changed && active) modEl?.isConnected ? resetMedia() : (cleanup(), curEl = null);
     sync();
     if (changed && active) defer('recheck', 360, () => {
       if (canAct() && onPhoto() && loc().href === href && !isXf(st) && !st.drag) { const m = curModal(); m && syncUI(m); }

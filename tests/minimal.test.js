@@ -9,6 +9,7 @@ import {
   createMinimalModule
 } from '../src/modules/minimal/index.js';
 import { STORAGE_KEYS, createStorage, storage } from '../src/core/shared.js';
+import { router } from '../src/core/router.js';
 import { createMockStorage } from './helpers/mem-env.js';
 
 function assertBalancedBraces(cssText, label) {
@@ -672,5 +673,79 @@ test('createMinimalModule: MutationObserver skips fullscreen & video/UI noise mu
     else globalThis.requestAnimationFrame = prevRaf;
     if (prevCaf === undefined) delete globalThis.cancelAnimationFrame;
     else globalThis.cancelAnimationFrame = prevCaf;
+  }
+});
+
+test('createMinimalModule: media modal route switches (/photo/1 -> /photo/2) skip rescan and preserve background page classes', () => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const origOnChange = router.onChange;
+
+  let routeCb = null;
+  let fullScans = 0;
+
+  try {
+    router.onChange = (fn) => {
+      routeCb = fn;
+      return () => { if (routeCb === fn) routeCb = null; };
+    };
+
+    const styleNodes = new Map();
+    const head = { appendChild(el) { el.parentNode = head; styleNodes.set(el.id, el); } };
+    const root = { lang: 'zh-CN', classList: makeClassList(), appendChild(el) { el.parentNode = root; styleNodes.set(el.id, el); } };
+    const win = {
+      innerWidth: 1280,
+      location: { pathname: '/search', search: '?q=xtoolbox' },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+
+    globalThis.window = win;
+    globalThis.document = {
+      documentElement: root,
+      head,
+      body: {},
+      getElementById(id) { return styleNodes.get(id) || null; },
+      createElement(tag) { return { tagName: tag.toUpperCase(), id: '', textContent: '', parentNode: null }; },
+      querySelector() { return null; },
+      querySelectorAll(sel) {
+        if (sel === 'article:not(article article)' || sel === 'nav a, header[role="banner"] a') fullScans += 1;
+        return [];
+      }
+    };
+
+    const mod = createMinimalModule();
+    mod.setEnabled(true);
+    mod.init();
+    assert.equal(typeof routeCb, 'function');
+    assert.equal(root.classList.contains('xtb-search-page'), true);
+
+    fullScans = 0;
+
+    // Entering /photo/1 and switching to /photo/2 must not rescan background page or drop xtb-search-page
+    win.location.pathname = '/u/status/12345/photo/1';
+    win.location.search = '';
+    routeCb();
+    win.location.pathname = '/u/status/12345/photo/2';
+    routeCb();
+
+    assert.equal(fullScans, 0, 'photo modal route switches must skip minimal full-page rescan');
+    assert.equal(root.classList.contains('xtb-search-page'), true, 'background search-page class must be preserved while viewing photos');
+
+    // Leaving photo modal to /home resumes normal sync & clears xtb-search-page
+    win.location.pathname = '/home';
+    routeCb();
+    assert.ok(fullScans > 0, 'leaving photo modal to /home must resume normal rescan');
+    assert.equal(root.classList.contains('xtb-search-page'), false);
+
+    mod.destroy();
+  } finally {
+    router.onChange = origOnChange;
+    storage.remove(STORAGE_KEYS.MINIMAL_ENABLED);
+    storage.remove(STORAGE_KEYS.MINIMAL_SETTINGS);
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
   }
 });
