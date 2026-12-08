@@ -11,8 +11,15 @@ const [VP, VC, TP, CW, CL, CS, AC1, AC2, SS] =
   'videoPlayer,videoComponent,tweetPhoto,card.wrapper,card.layoutLarge.media,card.layoutSmall.media,article-cover-image,articleCoverImage,ScrollSnap-List'.split(',').map(dt);
 const PH = "a[href*='/photo/']", ART_L = ["a[href*='/article/']", "a[href*='/i/article/']"], ART_SEL = ART_L.join(', ');
 const TONE = "div[style*='--article-tone']", MAIN_ART = 'main article:not(article article)';
-const MODALS = ['#layers', '[role="dialog"]', '[aria-modal="true"]'], FS = [':fullscreen', ':-webkit-full-screen'];
+const IMG = "img:not([src*='/emoji/'])", CB = "div[style*='--x-carousel-bleed-limit']", CWA = `${CW} a[href^='http']`;
+const MODALS = ['#layers', '[role="dialog"]', '[aria-modal="true"]'];
 const VIDEO_SEL = `${VP}, ${VC}`, MODAL_SEL = MODALS.join(', '), COVER_SEL = `${CL}, ${AC1}, ${AC2}, ${TONE}`;
+const MEDIA_NODE = `article, video, ${IMG}, ${PH}, ${TP}, ${CW}, ${AC1}, ${AC2}, ${TONE}, ${SS}`;
+const M_CLS = [
+  'xtb-m-vw', 'xtb-m-vwrap', 'xtb-m-var', 'xtb-m-par', 'xtb-m-pw', 'xtb-m-st',
+  'xtb-m-pb', 'xtb-m-cb', 'xtb-m-cbh', 'xtb-m-cl', 'xtb-m-cl-lg', 'xtb-m-at'
+];
+const M_SEL = M_CLS.map((c) => `.${c}`).join(', '), MEDIA_DEL = `${MEDIA_NODE}, ${M_SEL}`;
 const BAKED = Object.freeze({
   height: DEF_H, fitMode: true, timeline: true, comments: true,
   noAutoplay: true, detailFull: true, cards: true, hoverPreview: true, enabled: false
@@ -33,40 +40,33 @@ export function createAutoplayBlockedError(pw = pageWindow) {
 export function buildShortMediaCss(state = BAKED) {
   const h = clampH(state?.height), fitMode = state?.fitMode !== false;
   const fit = fitMode ? 'contain' : 'cover', H = `var(${H_VAR})`, fitH = `height: ${fitMode ? 'auto' : H}`;
-  const ON = 'html.xtb-media-on', S = (k) => `[style*='${k}']`, dh = (x) => `div:has(> ${x})`;
-  const ART_CARD = `${ON} ${MAIN_ART}:not(.${C_SKIP}):not(.${C_FS})${MODALS.map((m) => `:not(${m} *)`).join('')}`;
-  const ART = `${ART_CARD}${FS.map((f) => `:not(:has(${f}))`).join('')}`;
-  const G2 = ":not(:has([role='group'])):not(:has([lang]))", G3 = `${G2}:not(:has(article))`;
-  const IMG = "img:not([src*='/emoji/'])", PB = `div${S('padding-bottom')}`;
-  const SAR = S('aspect-ratio'), AR = `div${SAR}`, NAR = `:not(${SAR})${G3}`;
-  const BL = S('--x-carousel-bleed-limit'), CB = `div${BL}`, CBH = `${CB} > div:has(video, ${PH})`;
+  const ON = 'html.xtb-media-on', S = (k) => `[style*='${k}']`, AR = `div${S('aspect-ratio')}`;
+  const ART = `${ON} ${MAIN_ART}:not(.${C_SKIP}):not(.${C_FS}):not(#layers *):not([role="dialog"] *)`;
   const [MH, EH, OH, W1, H1, PB0, AR0, OC, OF, AS, FC, MW] = [
     `max-height: ${H}`, `height: ${H}`, 'overflow: hidden', 'width: 100%', 'height: 100%',
     'padding-bottom: 0', 'aspect-ratio: unset', 'object-position: center', `object-fit: ${fit}`,
     'align-self: stretch', 'object-fit: contain', 'max-width: 100%'
   ];
-  const H_WH = [MH, H1, W1], MO = [MH, OH], HM = [EH, MH];
-  const VB = [MH, EH, W1, PB0, AR0], V2 = [VP, VC];
+  const H_WH = [MH, H1, W1], MO = [MH, OH], HM = [EH, MH], VB = [MH, EH, W1, PB0, AR0];
 
   const r = (pre, list, sep = ',\n') => list.map(([s, d]) =>
     `${(Array.isArray(s) ? s : [s]).map((x) => `${pre} ${x}`).join(sep)} { ${d.map((v) => `${v} !important;`).join(' ')} }`
   );
 
-  // 保留图片 aspect-ratio；视频容器与外层统一拉满整宽并仅匹配含 <video> 的子层，避免拉变形来源徽章/控制栏
+  // 零 :has() 样式：结构标记由 markMedia() 维护，弹窗/全屏由 C_SKIP/C_FS 排除
   const blocks = [
     `:root { ${H_VAR}: ${h}px; }`,
     ...r(ART, [
-      [[...V2, `${VP} > div:has(video)`, `${VC} > div:has(video)`], VB],
-      [`${AR}:has(video)${G3}`, [AS, W1, ...HM, PB0, AR0]],
-      [dh('video'), [...VB, OH]],
+      [[VP, VC, '.xtb-m-vw'], VB],
+      ['.xtb-m-vwrap', [...VB, OH]],
+      ['.xtb-m-vwrap img', [...H_WH, OF, OC]],
       ['video', [...H_WH, FC, OC]],
-      [`${dh('video')} img`, [...H_WH, OF, OC]],
-      [`${AR}:has(${PH})${G3}`, [...HM, MW, OH]],
-      [[`${dh(PH)}${NAR}`, `${dh(`div > ${PH}`)}${NAR}`, `div:has(${PH})${NAR}:not(:has(a:not([href*='/photo/'])))`], MO],
-      [[PH, TP], MO],
-      [['', 'div > '].flatMap((d) => [PH, 'video'].map((t) => `${dh(`${d}${PB} ${t}`)}${G3}`).concat(`${dh(`${d}${AR} video`)}${G3}`)), [AS, W1]],
-      [[`${PB}:has(${SS})${G2}`, `${PB}:has(${BL})${G2}`, `${PB}:has(video)${G3}`, `${PB}:has(${PH})${G3}`], [PB0, AS, W1, ...HM, OH]],
-      [[`${dh(SS)}:not(${TP})${G2}`, `${dh(CB)}${G2}`, CB, CBH, `${CBH} > div`], [PB0, ...HM, 'overflow-y: hidden']],
+      ['.xtb-m-var', [AS, W1, ...HM, PB0, AR0]],
+      ['.xtb-m-par', [...HM, MW, OH]],
+      [['.xtb-m-pw', PH, TP], MO],
+      ['.xtb-m-st', [AS, W1]],
+      ['.xtb-m-pb', [PB0, AS, W1, ...HM, OH]],
+      [['.xtb-m-cb', CB, '.xtb-m-cbh', '.xtb-m-cbh > div'], [PB0, ...HM, 'overflow-y: hidden']],
       [[SS, `${SS} > [role='presentation']`, `${SS} ${TP}`], HM],
       [[`${TP} img`, `${PH} img`], [OF, OC, MH, W1, fitH]],
       [`${TP} div${S('background-image')}`, [`background-size: ${fit}`, 'background-position: center', 'background-repeat: no-repeat']]
@@ -74,16 +74,16 @@ export function buildShortMediaCss(state = BAKED) {
   ];
 
   if (state?.cards !== false) {
-    const AT = `${TONE} > div:has(${IMG})`, aImg = (s) => `${s} ${IMG}`, CWA = `${CW} a[href^='http']`;
-    blocks.push(...r(ART_CARD, [
+    const aImg = (s) => `${s} ${IMG}`;
+    blocks.push(...r(ART, [
       [CW, [`max-height: calc(${H} + 64px)`, OH]],
       [[CL, CS], MO],
       [[aImg(CL), aImg(CS)], [OF, MH]],
       [aImg(CL), [W1, fitH]],
-      [[`${CWA}:has(${IMG})`, `${CW} ${AR}`, ...ART_L.map((a) => `${a}:has(${IMG})`), `${ART_L[0]} ${AR}`, AC1, AC2], [MH, AR0, PB0, OH]],
-      [[`${CWA}:not(:has(${CS})) ${IMG}:not(${CS} img)`, ...[...ART_L, AC1, AC2].map(aImg)], [MH, W1, fitH, OF]],
-      [[AT, `${AT} > div`], [AR0, MH, EH, OH]],
-      [aImg(AT), [...H_WH, OF, OC]]
+      [['.xtb-m-cl', `${CW} ${AR}`, `${ART_L[0]} ${AR}`, AC1, AC2], [MH, AR0, PB0, OH]],
+      [[aImg('.xtb-m-cl-lg'), ...[...ART_L, AC1, AC2].map(aImg)], [MH, W1, fitH, OF]],
+      [['.xtb-m-at', '.xtb-m-at > div'], [AR0, MH, EH, OH]],
+      [aImg('.xtb-m-at'), [...H_WH, OF, OC]]
     ]));
   }
   return blocks.join('\n');
@@ -117,16 +117,93 @@ function isMainArt(art, id, idx) {
   return !any || has(any, id);
 }
 
-const hasMedia = (recs) => recs.some((r) =>
-  [...(r.addedNodes || [])].some((n) => n?.nodeType === 1 && (n.matches?.('article, video') || n.querySelector?.('article, video')))
-);
+const hitNode = (list, sel) => [...(list || [])].some((n) => n?.nodeType === 1 && (n.matches?.(sel) || n.querySelector?.(sel)));
+const hasMedia = (recs) => recs.some((r) => hitNode(r.addedNodes, MEDIA_NODE) || hitNode(r.removedNodes, MEDIA_DEL));
+
+const isDiv = (n) => n?.tagName === 'DIV';
+const okG = (n, noArt) => !n.querySelector?.(noArt ? "[role='group'], [lang], article" : "[role='group'], [lang]");
+const hasStyle = (n, k) => {
+  const raw = n?.getAttribute?.('style');
+  return (typeof raw === 'string' && raw.includes(k)) || Boolean(n?.style?.getPropertyValue?.(k));
+};
+
+function markMedia(art, cards) {
+  const qa = (s) => art?.querySelectorAll?.(s) || [], next = new Map();
+  const add = (n, cls) => {
+    let s = next.get(n);
+    if (!s) { s = new Set(); next.set(n, s); }
+    s.add(cls);
+  };
+  // 1. 视频：顺路标记含 <video> 的直接子层，避免拉变形来源徽章/控制栏
+  for (const v of qa('video')) {
+    const p = v.parentElement;
+    if (p && p !== art && isDiv(p)) add(p, 'xtb-m-vwrap');
+    let stLeft = 0, g3 = true;
+    for (let n = p; n && n !== art; n = n.parentElement) {
+      if (isDiv(n) && n.parentElement?.matches?.(VIDEO_SEL)) add(n, 'xtb-m-vw');
+      if (!g3) { if (n.matches?.(VIDEO_SEL)) break; continue; }
+      if (!okG(n, true)) { g3 = false; continue; }
+      if (!isDiv(n)) { stLeft = 0; continue; }
+      if (stLeft > 0) { add(n, 'xtb-m-st'); stLeft--; }
+      if (hasStyle(n, 'aspect-ratio')) { add(n, 'xtb-m-var'); stLeft = 2; }
+      if (hasStyle(n, 'padding-bottom')) { add(n, 'xtb-m-pb'); stLeft = 2; }
+    }
+  }
+  // 2. 图片：从 <a> 父级向上打标，遇引用推文/作者栏提前停，绝不触碰 <a> 内部 spacer
+  for (const a of qa(PH)) {
+    const p1 = a.parentElement;
+    let stLeft = 0;
+    for (let n = p1, d = 1; n && n !== art; n = n.parentElement, d++) {
+      if (!okG(n, true) || n.getAttribute?.('role') === 'link' || n.querySelector?.("[data-testid='User-Name']")) break;
+      if (!isDiv(n)) { stLeft = 0; continue; }
+      if (stLeft > 0) { add(n, 'xtb-m-st'); stLeft--; }
+      if (hasStyle(n, 'aspect-ratio')) add(n, 'xtb-m-par');
+      else if (d === 1 || (d === 2 && isDiv(p1)) || !n.querySelector?.("a:not([href*='/photo/'])")) add(n, 'xtb-m-pw');
+      if (hasStyle(n, 'padding-bottom')) { add(n, 'xtb-m-pb'); stLeft = 2; }
+    }
+  }
+  // 3. 轮播：仅 ScrollSnap-List 直接父级排除 tweetPhoto
+  for (const cEl of qa(`${SS}, ${CB}`)) {
+    const isBleed = isDiv(cEl) && hasStyle(cEl, '--x-carousel-bleed-limit');
+    const p = cEl.parentElement;
+    if (p && p !== art && isDiv(p) && (isBleed || p.getAttribute?.('data-testid') !== 'tweetPhoto') && okG(p)) add(p, 'xtb-m-cb');
+    for (let n = p; n && n !== art; n = n.parentElement) {
+      if (!okG(n)) break;
+      if (isDiv(n) && hasStyle(n, 'padding-bottom')) add(n, 'xtb-m-pb');
+    }
+    if (isBleed) {
+      for (const c of cEl.children || []) if (isDiv(c) && c.querySelector?.(`video, ${PH}`)) add(c, 'xtb-m-cbh');
+    }
+  }
+  // 4. 外链卡片与文章封面
+  if (cards) {
+    for (const a of qa(CWA)) {
+      if (!a.querySelector?.(IMG)) continue;
+      add(a, 'xtb-m-cl');
+      if (!a.querySelector?.(CS) && !a.closest?.(CS)) add(a, 'xtb-m-cl-lg');
+    }
+    for (const a of qa(ART_SEL)) if (a.querySelector?.(IMG)) add(a, 'xtb-m-cl');
+    for (const t of qa(TONE)) {
+      for (const c of t.children || []) if (isDiv(c) && c.querySelector?.(IMG)) add(c, 'xtb-m-at');
+    }
+  }
+  // 5. 对账差分：移除陈旧类，仅补写新增类
+  for (const n of qa(M_SEL)) {
+    const keep = next.get(n);
+    if (!keep) { n.classList?.remove(...M_CLS); continue; }
+    for (const c of M_CLS) if (!keep.has(c) && n.classList?.contains?.(c)) n.classList.remove(c);
+  }
+  for (const [n, set] of next) {
+    for (const c of set) if (!n.classList?.contains?.(c)) n.classList?.add(c);
+  }
+}
 
 export function createShortMediaModule(deps = {}) {
   const store = deps.storage || storage, pw = deps.pageWindow || pageWindow, route = deps.router || router;
   const { doc = typeof document !== 'undefined' ? document : null, win = typeof window !== 'undefined' ? window : null } = deps;
 
   const st = loadState(store), scope = createScope(), allow = new WeakMap(), bound = new WeakSet();
-  let early = false, ready = false, obs = null, oMain = null, offR = null, lastPath = '';
+  let early = false, ready = false, obs = null, oMain = null, offR = null, lastPath = '', wasModal = false;
   let pBox = null, pImg = null, offH = null, hImg = null, hHost = null, reqSeq = 0, nodes = [];
 
   const rt = () => doc?.documentElement;
@@ -174,7 +251,7 @@ export function createShortMediaModule(deps = {}) {
   }
 
   function syncFs() {
-    if (!rt()) return;
+    if (!st.enabled || !rt()) return;
     const fs = fsEl();
     if (fs) {
       (fs.closest?.('article:not(article article)') || fs.closest?.('article'))?.classList.add(C_FS);
@@ -182,17 +259,26 @@ export function createShortMediaModule(deps = {}) {
     } else for (const n of qAll(`.${C_FS}`)) n.classList.remove(C_FS);
   }
 
+  const clearMarksIn = (root) => {
+    for (const n of root?.querySelectorAll?.(M_SEL) || []) n.classList?.remove(...M_CLS);
+  };
+  const clearAllMarks = () => {
+    for (const n of qAll(`.${C_SKIP}, .${C_FS}`)) n.classList?.remove(C_SKIP, C_FS);
+    clearMarksIn(doc);
+  };
+
   function decorate() {
-    const arts = qAll(MAIN_ART);
-    if (!st.enabled) { for (const a of arts) a.classList.remove(C_SKIP); return; }
+    if (!st.enabled) { clearAllMarks(); return; }
     const p = path();
     if (isMediaModalPath(p)) return;
     lastPath = p;
-    const id = p.match(/\/status\/(\d+)/)?.[1] || null;
+    const arts = qAll(MAIN_ART), id = p.match(/\/status\/(\d+)/)?.[1] || null;
     for (let i = 0; i < arts.length; i++) {
       const a = arts[i];
-      if (a.closest?.(MODAL_SEL)) { a.classList.remove(C_SKIP); continue; }
-      a.classList.toggle(C_SKIP, !id ? !st.timeline : (isMainArt(a, id, i) ? st.detailFull : !st.comments));
+      if (a.closest?.(MODAL_SEL)) { a.classList.add(C_SKIP); clearMarksIn(a); continue; }
+      const skip = !id ? !st.timeline : (isMainArt(a, id, i) ? st.detailFull : !st.comments);
+      a.classList.toggle(C_SKIP, skip);
+      skip ? clearMarksIn(a) : markMedia(a, st.cards);
     }
     if (!st.noAutoplay) return;
     for (const v of qAll('main video')) {
@@ -232,7 +318,7 @@ export function createShortMediaModule(deps = {}) {
     if (!pBox) {
       pImg = el('img', { $doc: doc, style: 'display:block;width:100%;height:100%;object-fit:contain' });
       pBox = el('div', {
-        $doc: doc, id: 'xtb-hover-preview',
+        $doc: doc, id: 'xtb-hover-preview', class: 'xtb-ui',
         style: `position:fixed;left:0;top:0;z-index:${Z_INDEX.SM_HOVER_PREVIEW};pointer-events:none;border-radius:12px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.68);border:1px solid rgba(255,255,255,.18);background:#000;opacity:0;transition:opacity .14s ease`
       }, pImg);
     }
@@ -313,6 +399,7 @@ export function createShortMediaModule(deps = {}) {
     initEarly();
     if (ready) return;
     ready = true;
+    apply();
     const onAct = (e) => st.enabled && st.noAutoplay && allowTree(findVideoHost(e?.target));
     for (const a of [
       ['click', onAct, true], ['pointerdown', onAct, true], ['fullscreenchange', syncFs], ['webkitfullscreenchange', syncFs],
@@ -324,8 +411,8 @@ export function createShortMediaModule(deps = {}) {
       hidePrev();
       if (!st.enabled) return;
       const p = path();
-      if (isMediaModalPath(p)) return;
-      if (p !== lastPath) { lastPath = p; connectObs(); schedule(); }
+      if (isMediaModalPath(p)) { wasModal = true; return; }
+      if (p !== lastPath || wasModal) { wasModal = false; lastPath = p; connectObs(); schedule(); }
     }));
     if (st.enabled) { connectObs(); schedule(); }
   }
@@ -392,11 +479,11 @@ export function createShortMediaModule(deps = {}) {
     stopRun(); scope.dispose();
     try { pBox?.parentNode?.removeChild(pBox); } catch {}
     pBox = pImg = null;
-    for (const n of qAll(`.${C_SKIP}, .${C_FS}`)) n.classList.remove(C_SKIP, C_FS);
+    clearAllMarks();
     injectStyle('xtb-media-styles', '', doc);
     const r = rt();
     if (r) { r.style.removeProperty(H_VAR); r.classList.remove('xtb-media-on'); }
-    nodes = []; early = ready = false; lastPath = '';
+    nodes = []; early = ready = wasModal = false; lastPath = '';
   }
 
   return {

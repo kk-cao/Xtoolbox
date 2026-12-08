@@ -17,10 +17,13 @@ const DEFAULTS = Object.freeze({
   ...Object.fromEntries(BOOL_KEYS.map((k) => [k, true]))
 });
 
-const STATE_CLS = 'app-page settings-page grok-page chat-page search-page userlist-page sb-collapsed'
+const STATE_CLS = 'app-page settings-page grok-page chat-page search-page userlist-page sb-collapsed modal-mask'
   .split(' ').map((c) => `xtb-${c}`);
+const LAYOUT_CLS = 'lcol lstk nt-wrap no-svg acct-btn main-host main-wrap nav-main has-sb wide sb-box sb-path sb-filled act-bar'
+  .split(' ').map((c) => `xtb-${c}`);
+const LAYOUT_SEL = LAYOUT_CLS.map((c) => `.${c}`).join(',');
 const TAG_ROW = 'xtb-settings-row', TAG_LIST = 'xtb-settings-list', TAG_DETAIL = 'xtb-settings-detail';
-const NAV_ATTR = 'data-xtb-nav-hide';
+const NAV_ATTR = 'data-xtb-nav-hide', SB_HIDE_ATTR = 'data-xtb-sb-hide';
 const DT = (v) => `[data-testid="${v}"]`;
 const DLG = '[role="dialog"]';
 const SET_LINK = 'a[href^="/settings"]';
@@ -105,24 +108,21 @@ export function classifyRoute(pathname, search = '') {
   };
 }
 
-// CSS 前缀与规则构造器
-const LG = `:not(:has(main)):not(:has(aside)):not(main):not(main *):not(header):not(header *):not(aside):not(aside *):not(${DLG}):not(${DLG} *)`;
-const L_COL = `div:has(> div > div > div > nav)${LG}`;
-const L_STK = `div:has(> div > nav)${LG}`;
+// CSS 前缀与规则构造器（严格 0 个 :has()，结构关系由 syncLayoutMarks 维护）
 const SB_B = DT('sidebarColumn'), SB = `${SB_B}:not(#layers *)`, PC = DT('primaryColumn');
-const T_ASIDE = `aside:not(main *):not(${SB_B} *):not(#layers *):not(${DLG} *)`;
 const NAV_SC = `nav:not(main nav):not(${DLG} *):not(.${TAG_LIST} *)`;
 const HR = 'header[role="banner"]';
 const NC = 'html:not(.xtb-chat-page)', NCL = 'html[data-xtb-theme="light"]:not(.xtb-chat-page)';
 const NA = 'html:not(.xtb-app-page):not(.xtb-chat-page)', NAG = `${NA}:not(.xtb-grok-page)`;
 const NS = `${NA}:not(.xtb-search-page)`, NG = 'html:not(.xtb-grok-page)', SP = 'html.xtb-settings-page';
 const APP = 'html.xtb-app-page', G_MAIN = 'html.xtb-grok-page:not(.xtb-app-page) main';
-const BM = `${NA} body > div:has(main)`;
+const BM = `${NA} .xtb-main-host`;
 const HB = `${NC} ${HR}`, HBD = `${HB} > div`, HNV = `${HB} nav[role="navigation"]`;
 const NT_BTN = DT('SideNav_NewTweet_Button'), NT = `${HR} ${NT_BTN}`, SC = `${NC} #sidebar-compose-post`;
-const AC = `${HB} ${DT('SideNav_AccountSwitcher_Button')}`, LS = `${NC} ${L_STK}`, LSN = `${LS} nav`;
+const AC = `${HB} ${DT('SideNav_AccountSwitcher_Button')}`, LS = `${NC} .xtb-lstk`, LSN = `${LS} nav`;
 const F = 'form[role="search"]', LB = '[role="listbox"]', TA = '[data-testid^="typeahead"]';
-const KS = `${F},${LB},${TA}`, VW40 = 'calc(100vw - 40px)', DUL = ' > div:has(ul)';
+const KS = `${F},${LB},${TA}`, VW40 = 'calc(100vw - 40px)';
+const MODAL_MASK_SEL = `${DLG}[aria-modal="true"]:not(.xtb-modal), .xtb-overlay.is-open, ${DLG}:not(.xtb-modal) ${SET_LINK}`;
 const JC = 'justify-content:center', AI = 'align-items:center', DF = 'display:flex';
 const CTR = `${AI};${JC}`, FCOL = `${DF};flex-direction:column;${AI}`;
 const Z0 = 'margin:0;padding:0', MAUTO = 'flex:0 1 auto;margin:0 auto', MWN = 'max-width:none', W100 = 'width:100%;max-width:100%', R50 = 'border-radius:50%';
@@ -130,6 +130,7 @@ const Z0 = 'margin:0;padding:0', MAUTO = 'flex:0 1 auto;margin:0 auto', MWN = 'm
 const R = (sel, decls) => `${Array.isArray(sel) ? sel.join(',') : sel}{${decls.split(';').filter(Boolean).map((d) => `${d} !important;`).join('')}}`;
 const hide = (...sels) => R(sels, 'display:none');
 const pref = (p, sels) => sels.map((s) => `${p}${s}`).join(',');
+const ART_ACT_SEL = pref('article ', [DT('reply'), DT('like'), DT('unlike')]);
 const wBox = (n) => `width:${n};min-width:${n};max-width:${n}`;
 const sq = (n) => `${wBox(n)};height:${n};padding:0`;
 const wPair = (e) => `width:${e};max-width:${e}`;
@@ -152,7 +153,7 @@ export function buildMinimalCss(settings) {
       R([LS, `${HBD} > div`], `position:fixed;left:16px;right:auto;top:0;bottom:0;${wBox('72px')};height:100vh;z-index:${NAV_Z};overflow-y: auto;scrollbar-width: none`),
       R(LS, FCOL),
       hide(`${LS}::-webkit-scrollbar`, `${HBD} > div::-webkit-scrollbar`),
-      R([`${NC} ${L_COL}`, HB], `${wBox('0')};flex:0 0 0;overflow:visible`),
+      R([`${NC} .xtb-lcol`, HB], `${wBox('0')};flex:0 0 0;overflow:visible`),
       R([`${LS} > div`, `${HBD} > div > div > div`], `width:72px;${AI}`),
       R(`${LS} > div:first-child`, JC),
       R(`${LS} > div:first-child a[href="/home"]`, 'margin-left:0;margin-right:0'),
@@ -165,22 +166,22 @@ export function buildMinimalCss(settings) {
       R(cpl(':hover'), 'background-color:rgba(15,20,25,0.1)'),
       R(`${NC} ${NT} svg`, 'color:currentColor;fill:currentColor'),
       R(`${SC} > span:first-child`, `${DF};opacity:1;${CTR};width:24px;height:24px`),
-      `${cp(':not(:has(svg))::before')}{content:'';display:block;width:22px;height:22px;background-color:currentColor;-webkit-mask:${COMPOSE_MASK};mask:${COMPOSE_MASK};}`,
-      R([`${LS} button:has(img)`, AC], `${sq('56px')};${CTR};${R50};margin:0 auto`),
+      `${cp('.xtb-no-svg::before')}{content:'';display:block;width:22px;height:22px;background-color:currentColor;-webkit-mask:${COMPOSE_MASK};mask:${COMPOSE_MASK};}`,
+      R([`${LS} .xtb-acct-btn`, AC], `${sq('56px')};${CTR};${R50};margin:0 auto`),
       R(HBD, `width:0;min-width:0;${Z0}`),
       R(`${HBD} > div > div`, `${wBox('72px')};padding-left:0;padding-right:0;${AI}`),
       R(HNV, `${wBox('72px')};${AI}`),
       R(pref(`${HNV} > `, ['a', 'button']), `width:auto;${CTR}`),
       R([`${LSN} .xtb-nav`, `${HNV} > .xtb-nav`], `${DF};${sq('48px')};${CTR}`),
       R([`${LSN} .xtb-nav__inner`, `${HNV} > .xtb-nav .xtb-nav__inner`], `padding:10px;gap:0;${JC}`),
-      R(`${HB} div:has(> ${NT_BTN})`, `width:auto;${AI}`),
+      R(`${HB} .xtb-nt-wrap`, `width:auto;${AI}`),
       hide(
-        pref(`${LS} `, ['nav a > span > span:nth-child(2)', 'nav button > span > span:nth-child(2)', 'button:has(img) > span:nth-child(2)', 'nav .xtb-nav__label']),
-        `${SC} > span:nth-child(2)`, `${NC} ${NT} > div > span`, `${NC} ${NT}:not(:has(svg)) > div`,
+        pref(`${LS} `, ['nav a > span > span:nth-child(2)', 'nav button > span > span:nth-child(2)', '.xtb-acct-btn > span:nth-child(2)', 'nav .xtb-nav__label']),
+        `${SC} > span:nth-child(2)`, `${NC} ${NT} > div > span`, `${NC} ${NT}.xtb-no-svg > div`,
         `${AC} > div:nth-child(n+2)`,
         pref(`${HNV} > `, ['a > div > div:nth-child(2)', 'button > div > div:nth-child(2)', '.xtb-nav .xtb-nav__label'])
       ),
-      R(`${APP} div:has(> main)`, `margin-left:96px;width:calc(100% - 96px);${MWN};${DF};justify-content:flex-start`),
+      R(`${APP} .xtb-main-wrap`, `margin-left:96px;width:calc(100% - 96px);${MWN};${DF};justify-content:flex-start`),
       appMain
     ]));
     css.push(media('(min-width: 700px) and (max-width: 1019px)', [
@@ -192,9 +193,9 @@ export function buildMinimalCss(settings) {
     desktop.push(
       R(HB, 'flex:0 0 auto'),
       R(HBD, 'margin-left:0'),
-      R(`${NA} div:has(> ${HR}):has(> main)`, JC),
+      R(`${NA} .xtb-nav-main`, JC),
       R(`${NAG} ${HR} + main`, 'margin:0'),
-      R(`${APP} div:has(> main)`, `width:100%;${MWN};${DF};justify-content:flex-start`),
+      R(`${APP} .xtb-main-wrap`, `width:100%;${MWN};${DF};justify-content:flex-start`),
       appMain
     );
   }
@@ -205,14 +206,13 @@ export function buildMinimalCss(settings) {
     R(BM, `${MWN};width:100%`),
     R(`${BM} > div`, `width:100%;${JC}`),
     R(`${NAG} main`, `${mainW};${MAUTO}`),
-    R(`${sbMain} main:has(${SB})`, withSbW),
-    R(`${sbMain} main:has(${SB}) ${PC}`, wPair(`min(${tw}px, calc(100% - ${SB_RES}px))`)),
+    R(`${sbMain} main.xtb-has-sb`, withSbW),
+    R(`${sbMain} main.xtb-has-sb ${PC}`, wPair(`min(${tw}px, calc(100% - ${SB_RES}px))`)),
     s.hideRightSidebar
       ? R(`${NAG}:not(.xtb-search-page) main ${PC}`, W100)
-      : R(`${NAG} main:has(${SB}) ${SB}`, 'margin-left:24px;margin-right:0'),
-    R([`${NAG} main ${PC} > div > div:has(section)`, pref(`${NA} main `, [
-      '> div', '> div > div', `> div > div > div:has(> ${PC})`,
-      'section > div:has(> ul)', `section${DUL}`, `section${DUL}${DUL}`, `section${DUL}${DUL}${DUL}`
+      : R(`${NAG} main.xtb-has-sb ${SB}`, 'margin-left:24px;margin-right:0'),
+    R([`${NAG} main ${PC} > div > div.xtb-wide`, pref(`${NA} main `, [
+      '> div', '> div > div', '> div > div > div.xtb-wide', 'section .xtb-wide'
     ])], W100),
     R(G_MAIN, `${minW(gw, leftRes)};${MAUTO}`),
     R(pref(`${NA} main `, ['> div > div', 'section', 'header', 'ul', 'li', 'article']), 'max-width:100%')
@@ -220,28 +220,22 @@ export function buildMinimalCss(settings) {
 
   // 精简右侧栏（搜索页保留筛选器；放行 typeahead；排除关闭态 .xtb-modal）
   if (s.hideRightSidebar) {
-    const A = `${NS} ${T_ASIDE}`, B = `${NS} ${SB}`, BF = `${B}:has(${F})`;
-    const FI = `${F} input:not(:placeholder-shown)`, pair = (sfx) => `${A}${sfx},${B}${sfx}`;
-    const mask = `html:has(${DLG}[aria-modal="true"]:not(.xtb-modal), .xtb-overlay.is-open)`;
+    const SB_BOX = `${NS} .xtb-sb-box`;
     desktop.push(
-      R(`${NS} div:has(> main)`, `${DF};${JC};width:100%`),
-      hide(
-        pref(`${A} `, ['section', 'nav', `> div > div:not(:has(${KS}))`]),
-        `${B}:not(:has(${F}))`,
-        pref(`${B} `, [`section:not(:has(${KS}))`, 'aside', 'nav', `:is(div,section,aside,nav):has(${F}):not(${F}):not(${F} *) > *:not(:has(${KS})):not(${F}):not(${LB}):not(${TA})`])
-      ),
-      R([A, BF],
+      R(`${NS} .xtb-main-wrap`, `${DF};${JC};width:100%`),
+      hide(`${NS} [${SB_HIDE_ATTR}="1"]`),
+      R(SB_BOX,
         `display:block;position:fixed;right:20px;left:auto;top:9px;width:${SRCH_N}px;min-width:0;max-width:${VW40};height:40px;min-height:40px;${Z0};overflow:visible;pointer-events:none;z-index:${NAV_Z};background:transparent;border:none;box-shadow:none;transition:width 0.22s cubic-bezier(.2,.8,.2,1) 0.12s`),
-      R([`${mask} ${T_ASIDE}`, `${mask} ${SB}`, `html:has(${DLG}:not(.xtb-modal) ${SET_LINK}) ${T_ASIDE}`],
+      R(['html.xtb-modal-mask .xtb-sb-box', `${NS}.xtb-modal-mask .xtb-sb-box .xtb-sb-path`, `${NS}.xtb-modal-mask .xtb-sb-box ${F}`],
         'opacity:0;visibility:hidden;pointer-events:none'),
-      R([`${A}:focus-within`, `${BF}:focus-within`, pair(`:has(${FI})`)],
+      R([`${SB_BOX}:focus-within`, `${SB_BOX}.xtb-sb-filled`],
         `width:min(${SRCH_W}px, ${VW40});max-width:${VW40};transition-delay:0s`),
-      R([pref(`${A} `, ['> div', `> div > div:has(${F})`]), pair(` div:has(${F})`), pair(` ${F}`)],
+      R([`${SB_BOX} .xtb-sb-path`, `${SB_BOX} ${F}`],
         `display:block;${W100};min-width:0;height:auto;min-height:38px;${Z0};position:relative;inset:auto;transform:none;box-sizing:border-box;visibility:visible;opacity:1;pointer-events:auto`),
-      R(pair(` ${F} *`), 'min-width:0;max-width:100%'),
-      R(pair(` ${F}`), 'height:38px'),
-      R(pair(` ${F} input`), 'font-size:13px'),
-      R([pair(` ${LB}`), pair(` ${TA}`)], `pointer-events:auto;max-width:${VW40}`)
+      R(`${SB_BOX} ${F} *`, 'min-width:0;max-width:100%'),
+      R(`${SB_BOX} ${F}`, 'height:38px'),
+      R(`${SB_BOX} ${F} input`, 'font-size:13px'),
+      R([`${SB_BOX} ${LB}`, `${SB_BOX} ${TA}`], `pointer-events:auto;max-width:${VW40}`)
     );
   }
   css.push(media('(min-width: 1020px)', desktop));
@@ -259,19 +253,13 @@ export function buildMinimalCss(settings) {
   }
 
   // 推文主操作栏拉宽（仅限主底栏）
-  const actBar = `article div[role="group"]:has(${DT('reply')}, ${DT('like')}, ${DT('unlike')})`;
-  css.push(R(actBar, `${W100};justify-content:space-between`), R(`${actBar} > div`, MWN));
+  css.push(R('.xtb-act-bar', `${W100};justify-content:space-between`), R('.xtb-act-bar > div', MWN));
 
   if (s.hideTopicsSuggestions) {
-    const nu = 'html:not(.xtb-chat-page):not(.xtb-userlist-page):not(.xtb-search-page)', uc = DT('UserCell');
-    css.push(hide(
-      `html:not(.xtb-userlist-page):not(.xtb-search-page) ${DT('TopicsModule')}`,
-      `${nu} ${SB} article:has(${uc})`,
-      `${nu} ${PC}:not(#layers *) article:has(${uc}):not(:has(${DT('tweetText')})):not(:has(time))`
-    ));
+    css.push(hide(`html:not(.xtb-userlist-page):not(.xtb-search-page) ${DT('TopicsModule')}`));
   }
   if (s.hideViewCount) {
-    css.push(hide(pref('article [role="group"]', [`:not(:has(${DLG},[aria-modal="true"])) > div:has(a[href*="/analytics"])`, ' a[href*="/analytics"]'])));
+    css.push(hide(`article [role="group"] a[href*="/analytics"]:not(${DLG} *):not([aria-modal="true"] *)`, '.xtb-hide-views'));
   }
   if (s.hideGrok) {
     const gf = `:not([data-testid*="follow"]):not(${DT('UserCell')} *)`;
@@ -295,11 +283,13 @@ export function buildMinimalCss(settings) {
 export function createMinimalModule() {
   let enabled = resolveMinimalEnabled(storage);
   let settings = loadMinimalSettings(storage.get(STORAGE_KEYS.MINIMAL_SETTINGS, null));
-  let lastTagged = null, hasTags = false, observer = null, bound = false, paneNodes = [];
+  let lastTagged = null, hasTags = false, observer = null, watching = false, bound = false, paneNodes = [];
 
   const scope = createScope(), obsScope = createScope();
   // 签名缓存防 React 虚拟列表复用误判：缓存值为 "<0|1>:<sig>"
   const sigCache = new WeakMap();
+  // 差集追踪结构标记，避免 syncLayoutMarks 每次整文档反查 15 次
+  const prevMarks = new Map();
 
   const rafGate = (sc, fn) => {
     let off = null;
@@ -311,14 +301,37 @@ export function createMinimalModule() {
 
   const bodyDoc = () => { const d = getDoc(); return d?.body ? d : null; };
   const rect = (n) => n.getBoundingClientRect();
-  const qa = (sel, root = getDoc()) => (root ? root.querySelectorAll(sel) : []);
+  const qa = (sel, root = getDoc()) => (root?.querySelectorAll ? root.querySelectorAll(sel) : []);
   const hasCls = (n, c) => Boolean(n?.classList?.contains(c));
   const applyCSS = () => injectStyle(STYLE_ID, enabled ? buildMinimalCss(settings) : '');
   const stripTags = (n) => n?.classList?.remove(TAG_ROW, TAG_LIST, TAG_DETAIL);
   const hasAllTags = (t) => Boolean(t && hasCls(t.row, TAG_ROW) && hasCls(t.list, TAG_LIST) && hasCls(t.detail, TAG_DETAIL));
-  const rmCls = (cls) => qa(`.${cls}`).forEach((n) => n.classList.remove(cls));
-  const syncActive = (doc, cls, active) => qa(`.${cls}`, doc).forEach((n) => { if (!active.has(n)) n.classList.remove(cls); });
-  const restoreNavHide = (tag) => qa(tag ? `[${NAV_ATTR}="${tag}"]` : `[${NAV_ATTR}]`).forEach((n) => n.removeAttribute(NAV_ATTR));
+  const rmCls = (cls) => qa(`.${cls}`).forEach((n) => n.classList?.remove(cls));
+  const syncClass = (doc, cls, active) => {
+    for (const n of active) if (!hasCls(n, cls)) n.classList?.add(cls);
+    qa(`.${cls}`, doc).forEach((n) => { if (!active.has(n)) n.classList?.remove(cls); });
+  };
+  const syncLayoutMark = (cls, next) => {
+    const prev = prevMarks.get(cls);
+    if (prev) for (const n of prev) if (!next.has(n)) n.classList?.remove(cls);
+    for (const n of next) if (!hasCls(n, cls)) n.classList?.add(cls);
+    prevMarks.set(cls, next);
+  };
+  const syncLayoutAttr = (attr, val, next) => {
+    const prev = prevMarks.get(attr);
+    if (prev) for (const n of prev) if (!next.has(n)) n.removeAttribute?.(attr);
+    for (const n of next) if (n.getAttribute?.(attr) !== val) n.setAttribute?.(attr, val);
+    prevMarks.set(attr, next);
+  };
+  const restoreNavHide = (tag) => qa(tag ? `[${NAV_ATTR}="${tag}"]` : `[${NAV_ATTR}]`).forEach((n) => n.removeAttribute?.(NAV_ATTR));
+  const clearLayoutMarks = () => {
+    for (const [k, set] of prevMarks) {
+      for (const n of set) k === SB_HIDE_ATTR ? n.removeAttribute?.(k) : n.classList?.remove(k);
+    }
+    prevMarks.clear();
+    qa(LAYOUT_SEL).forEach((n) => n.classList?.remove(...LAYOUT_CLS));
+    qa(`[${SB_HIDE_ATTR}]`).forEach((n) => n.removeAttribute?.(SB_HIDE_ATTR));
+  };
 
   function clearTags() {
     if (!hasTags && !lastTagged) return;
@@ -397,13 +410,150 @@ export function createMinimalModule() {
   const resizeRaf = rafGate(scope, () => { if (enabled) tagSettingsLayout(); });
   const mutRaf = rafGate(obsScope, () => { if (enabled) { syncPageType(); runHides(); } });
 
+  const isKeepSearch = (el) => Boolean(el && (el.matches?.(KS) || el.querySelector?.(KS)));
+  const findSearchInput = (form) =>
+    form?.querySelector?.('input[type="search"], input[role="combobox"]')
+    || form?.querySelector?.('input:not([type="hidden"])')
+    || form?.querySelector?.('input')
+    || null;
+  const markFilled = (box, filled) => {
+    if (!box) return;
+    box.classList?.toggle('xtb-sb-filled', filled);
+    let set = prevMarks.get('xtb-sb-filled');
+    if (!set) prevMarks.set('xtb-sb-filled', (set = new Set()));
+    filled ? set.add(box) : set.delete(box);
+  };
+
+  function syncLayoutMarks() {
+    const doc = bodyDoc();
+    if (!doc) return;
+    const root = doc.documentElement;
+    const lcol = new Set(), lstk = new Set(), ntWrap = new Set(), noSvg = new Set(), acctBtn = new Set();
+    const mainHost = new Set(), mainWrap = new Set(), navMain = new Set(), hasSb = new Set(), wide = new Set();
+    const sbBox = new Set(), sbPath = new Set(), sbFilled = new Set(), sbHide = new Set(), actBar = new Set();
+
+    // 1. 左侧栏兜底容器、发帖按钮包装与无 SVG 状态
+    if (settings.iconOnlyNav) {
+      if (!doc.querySelector?.(`${HR} nav`)) {
+        const safeDiv = (d) => Boolean(d?.tagName === 'DIV' && !d.closest?.(`main,header,aside,${DLG}`) && !d.querySelector?.('main,aside'));
+        for (const nav of qa('nav', doc)) {
+          if (nav.closest?.(`main,header,aside,${DLG}`)) continue;
+          const p1 = nav.parentElement, p2 = p1?.parentElement;
+          if (p1?.tagName === 'DIV' && safeDiv(p2)) {
+            lstk.add(p2);
+            for (const b of qa('button', p2)) if (!b.closest?.('nav') && b.querySelector?.('img')) acctBtn.add(b);
+            const p3 = p2.parentElement, p4 = p3?.parentElement;
+            if (p3?.tagName === 'DIV' && safeDiv(p4)) lcol.add(p4);
+          }
+        }
+      }
+      for (const btn of qa(`${HR} ${NT_BTN}`, doc)) {
+        if (btn.parentElement?.tagName === 'DIV') ntWrap.add(btn.parentElement);
+      }
+      for (const el of qa(`#sidebar-compose-post, ${NT_BTN}`, doc)) {
+        if (!el.querySelector?.('svg')) noSvg.add(el);
+      }
+    }
+
+    // 2. 页面主容器结构与主栏/列表拉宽
+    for (const main of qa('main', doc)) {
+      for (let cur = main.parentElement; cur && cur !== doc.body; cur = cur.parentElement) {
+        if (cur.parentElement === doc.body && cur.tagName === 'DIV') { mainHost.add(cur); break; }
+      }
+      const wrap = main.parentElement;
+      if (wrap?.tagName === 'DIV') {
+        mainWrap.add(wrap);
+        if ([...(wrap.children || [])].some((c) => c.tagName === 'HEADER' && c.getAttribute?.('role') === 'banner')) navMain.add(wrap);
+      }
+      if ([...qa(SB_B, main)].some((sb) => !sb.closest?.('#layers'))) hasSb.add(main);
+      for (const pc of qa(PC, main)) {
+        const d3 = pc.parentElement, d2 = d3?.parentElement, d1 = d2?.parentElement;
+        if (d3?.tagName === 'DIV' && d2?.tagName === 'DIV' && d1?.tagName === 'DIV' && d1.parentElement === main) wide.add(d3);
+        for (const c1 of pc.children || []) {
+          if (c1.tagName !== 'DIV') continue;
+          for (const c2 of c1.children || []) if (c2.tagName === 'DIV' && c2.querySelector?.('section')) wide.add(c2);
+        }
+      }
+      for (const ul of qa('section ul', main)) {
+        const chain = [];
+        let cur = ul.parentElement;
+        while (cur && cur.tagName === 'DIV') { chain.push(cur); cur = cur.parentElement; }
+        if (cur?.tagName === 'SECTION') for (const d of chain.slice(-4)) wide.add(d);
+      }
+    }
+
+    // 3. 右侧栏仅留搜索框（非 app/chat/search 页）
+    if (hasCls(root, 'xtb-sb-collapsed')) {
+      const boxes = new Set();
+      for (const sb of qa(SB_B, doc)) if (!sb.closest?.('#layers')) boxes.add(sb);
+      for (const as of qa('aside', doc)) if (!as.closest?.(`main,${SB_B},#layers,${DLG}`)) boxes.add(as);
+      for (const box of boxes) {
+        const form = box.querySelector?.(F);
+        if (!form) {
+          // 延迟水合期间若有子块先藏子块，避免 display:none 锁死搜索框外壳
+          const blks = qa('section,aside,nav', box);
+          if (blks.length) { for (const blk of blks) if (!isKeepSearch(blk)) sbHide.add(blk); }
+          else sbHide.add(box);
+          continue;
+        }
+        sbBox.add(box);
+        if (findSearchInput(form)?.value) sbFilled.add(box);
+        for (let cur = form; cur && cur !== box; cur = cur.parentElement) {
+          if (cur !== form && cur.tagName === 'DIV') sbPath.add(cur);
+          const p = cur.parentElement;
+          for (const sib of p?.children || []) {
+            if (sib !== cur && !isKeepSearch(sib)) sbHide.add(sib);
+          }
+        }
+        for (const blk of qa('section,aside,nav', box)) {
+          if (blk !== box && !blk.closest?.(F) && !isKeepSearch(blk)) sbHide.add(blk);
+        }
+      }
+    }
+
+    // 4. 推文主操作栏拉宽（跳过弹窗内节点）
+    for (const btn of qa(ART_ACT_SEL, doc)) {
+      if (btn.closest?.(`#layers,${DLG}`)) continue;
+      const grp = btn.closest?.('div[role="group"]');
+      if (grp && !grp.closest?.(`#layers,${DLG}`)) actBar.add(grp);
+    }
+
+    const sets = [lcol, lstk, ntWrap, noSvg, acctBtn, mainHost, mainWrap, navMain, hasSb, wide, sbBox, sbPath, sbFilled, actBar];
+    LAYOUT_CLS.forEach((cls, i) => syncLayoutMark(cls, sets[i]));
+    syncLayoutAttr(SB_HIDE_ATTR, '1', sbHide);
+  }
+
+  function syncSearchFilled(e) {
+    if (!enabled || !settings.hideRightSidebar) return;
+    const t = e?.target;
+    const form = t?.tagName === 'FORM'
+      ? ((t.matches ? t.matches(F) : t.getAttribute?.('role') === 'search') ? t : null)
+      : t?.closest?.(F);
+    const box = form?.closest?.('.xtb-sb-box');
+    if (!box) return;
+    if (e?.type === 'reset') {
+      markFilled(box, false);
+      queueMicrotask(() => { if (enabled) markFilled(box, Boolean(findSearchInput(form)?.value)); });
+      return;
+    }
+    const inp = t?.tagName === 'INPUT' && t.type !== 'hidden' ? t : findSearchInput(form);
+    markFilled(box, Boolean(inp?.value));
+  }
+
   function syncPageType(opts = {}) {
     const doc = getDoc(), win = getWin(), root = doc?.documentElement;
     if (!root || !win) return;
     if (!enabled) { modalRaf.stop(); root.classList.remove(...STATE_CLS); clearTags(); return; }
 
-    const route = classifyRoute(win.location.pathname, win.location.search);
     const hasBody = Boolean(doc.body);
+    const hasModalMask = hasBody && Boolean(doc.querySelector(MODAL_MASK_SEL));
+    // 媒体弹窗路由仅同步遮罩态，绝不覆写背景页路由类与右栏筛选器
+    if (isMediaModalPath(win.location.pathname)) {
+      root.classList.toggle('xtb-modal-mask', hasModalMask);
+      return;
+    }
+
+    const route = classifyRoute(win.location.pathname, win.location.search);
     const isModal = route.isSettings && hasBody && Boolean(doc.querySelector(`${DLG} ${SET_LINK}`));
     const isChat = (route.isChatPath || hasXchatEmbed()) && Boolean(settings.chatNative);
 
@@ -416,9 +566,17 @@ export function createMinimalModule() {
       modalRaf.stop();
     }
 
-    const flags = [isApp, isApp, route.isGrok, isChat, route.isSearch, route.isUserList, Boolean(settings.hideRightSidebar) && !isApp && !isChat && !route.isSearch];
-    STATE_CLS.forEach((cls, i) => root.classList.toggle(cls, flags[i]));
-    if (hasBody) tagSettingsLayout();
+    const flags = [
+      isApp, isApp, route.isGrok, isChat, route.isSearch, route.isUserList,
+      Boolean(settings.hideRightSidebar) && !isApp && !isChat && !route.isSearch,
+      hasModalMask
+    ];
+    let changed = false;
+    STATE_CLS.forEach((cls, i) => {
+      const want = Boolean(flags[i]);
+      if (hasCls(root, cls) !== want) { changed = true; root.classList.toggle(cls, want); }
+    });
+    if (hasBody && (!opts.lightOnly || changed)) { tagSettingsLayout(); syncLayoutMarks(); }
   }
 
   function articleSig(art) {
@@ -449,10 +607,9 @@ export function createMinimalModule() {
       const hit = cached && cached.slice(2) === sig;
       const promoted = hit ? cached[0] === '1' : isPromoted(art);
       if (!hit) sigCache.set(art, `${promoted ? '1' : '0'}:${sig}`);
-      if (promoted) { active.add(box); box.classList.add('xtb-hide-ad'); }
-      else box.classList.remove('xtb-hide-ad');
+      if (promoted) active.add(box);
     }
-    syncActive(doc, 'xtb-hide-ad', active);
+    syncClass(doc, 'xtb-hide-ad', active);
   }
 
   function removeTopics() {
@@ -461,27 +618,53 @@ export function createMinimalModule() {
     const root = doc.documentElement;
     if (hasCls(root, 'xtb-userlist-page') || hasCls(root, 'xtb-search-page')) return rmCls('xtb-hide-topic');
     const active = new Set();
-    const mark = (n) => { if (n) { active.add(n); n.classList.add('xtb-hide-topic'); } };
-    qa(DT('TopicsModule'), doc).forEach((n) => mark(n.closest(DT('cellInnerDiv')) || n.closest('article') || n.parentElement));
+    const mark = (n) => { if (n) active.add(n); };
+    qa(DT('TopicsModule'), doc).forEach((n) => mark(n.closest?.(DT('cellInnerDiv')) || n.closest?.('article') || n.parentElement));
     qa('main ul > li', doc).forEach((li) => {
-      if (li.querySelector('article')) return;
+      if (li.querySelector?.('article')) return;
       for (const h of qa('h1,h2,h3,[role="heading"]', li)) {
         if (TOPIC_RE.test((h.textContent || '').trim())) { mark(li.firstElementChild || li); break; }
       }
     });
-    syncActive(doc, 'xtb-hide-topic', active);
+    if (!hasCls(root, 'xtb-chat-page')) {
+      for (const art of qa('article', doc)) {
+        if (art.closest?.('#layers') || !art.querySelector?.(DT('UserCell'))) continue;
+        if (art.closest?.(SB_B)) mark(art);
+        else if (art.closest?.(PC) && !art.querySelector?.(DT('tweetText')) && !art.querySelector?.('time')) mark(art);
+      }
+    }
+    syncClass(doc, 'xtb-hide-topic', active);
+  }
+
+  function hideViewCounts() {
+    const doc = bodyDoc();
+    if (!doc) return;
+    const active = new Set();
+    for (const a of qa('article [role="group"] a[href*="/analytics"]', doc)) {
+      const grp = a.closest?.('[role="group"]');
+      if (!grp || grp.closest?.(`${DLG},[aria-modal="true"]`) || grp.querySelector?.(`${DLG},[aria-modal="true"]`)) continue;
+      let box = a.parentElement;
+      while (box && box.parentElement !== grp) box = box.parentElement;
+      if (box?.tagName === 'DIV') active.add(box);
+    }
+    syncClass(doc, 'xtb-hide-views', active);
   }
 
   function runNavHides() {
     const doc = bodyDoc();
     if (!doc) return;
-    const links = qa('nav a, header[role="banner"] a', doc);
+    const activeRules = [];
     for (const [key, r] of Object.entries(NAV_RULES)) {
-      if (!enabled || !settings[key]) { restoreNavHide(r.tag); continue; }
-      for (const a of links) {
-        if (hasCls(a, 'xtb-nav') || a.closest?.(`.xtb-nav,main nav,${DLG},.${TAG_LIST}`)) continue;
-        const label = (a.getAttribute('aria-label') || a.textContent || '').trim();
-        if (r.label.test(label) || r.href.test(a.getAttribute('href') || '')) a.setAttribute(NAV_ATTR, r.tag);
+      if (enabled && settings[key]) activeRules.push(r);
+      else restoreNavHide(r.tag);
+    }
+    if (!activeRules.length) return;
+    for (const a of qa('nav a, header[role="banner"] a', doc)) {
+      if (hasCls(a, 'xtb-nav') || a.closest?.(`.xtb-nav,main nav,${DLG},.${TAG_LIST}`)) continue;
+      const label = (a.getAttribute('aria-label') || a.textContent || '').trim();
+      const href = a.getAttribute('href') || '';
+      for (const r of activeRules) {
+        if (r.label.test(label) || r.href.test(href)) { a.setAttribute(NAV_ATTR, r.tag); break; }
       }
     }
   }
@@ -490,10 +673,14 @@ export function createMinimalModule() {
     if (!enabled) return;
     if (settings.hidePromotedPosts) removePromoted();
     if (settings.hideTopicsSuggestions) removeTopics();
+    if (settings.hideViewCount) hideViewCounts();
     runNavHides();
   };
 
-  const clearAllHides = () => { rmCls('xtb-hide-ad'); rmCls('xtb-hide-topic'); restoreNavHide(); clearTags(); };
+  const clearAllHides = () => {
+    rmCls('xtb-hide-ad'); rmCls('xtb-hide-topic'); rmCls('xtb-hide-views');
+    restoreNavHide(); clearTags(); clearLayoutMarks();
+  };
 
   const isNoiseRec = (r) => {
     const t = r?.target;
@@ -503,7 +690,18 @@ export function createMinimalModule() {
 
   function startObserver() {
     const doc = bodyDoc();
-    if (observer || !doc || typeof MutationObserver !== 'function') return;
+    if (!doc) return;
+    if (!watching) {
+      watching = true;
+      for (const ev of ['input', 'change', 'focusout', 'reset']) obsScope.on(doc, ev, syncSearchFilled, true);
+      const onFsChange = () => {
+        if (enabled && !doc.fullscreenElement && !doc.webkitFullscreenElement) mutRaf.go();
+      };
+      obsScope.on(doc, 'fullscreenchange', onFsChange);
+      obsScope.on(doc, 'webkitfullscreenchange', onFsChange);
+      obsScope.add(() => { watching = false; });
+    }
+    if (observer || typeof MutationObserver !== 'function') return;
     observer = new MutationObserver((recs) => {
       if (!enabled || doc.fullscreenElement || doc.webkitFullscreenElement) return;
       if (recs?.length && recs.every(isNoiseRec)) return;
@@ -524,8 +722,8 @@ export function createMinimalModule() {
     syncPageType();
     if (key === 'hidePromotedPosts') settings[key] ? removePromoted() : rmCls('xtb-hide-ad');
     else if (key === 'hideTopicsSuggestions') settings[key] ? removeTopics() : rmCls('xtb-hide-topic');
+    else if (key === 'hideViewCount') settings[key] ? hideViewCounts() : rmCls('xtb-hide-views');
     else if (NAV_RULES[key]) runNavHides();
-    else if (key === 'compactSettings') settings[key] ? tagSettingsLayout() : clearTags();
   }
 
   const clearPane = () => {
@@ -599,7 +797,8 @@ export function createMinimalModule() {
     setEnabled,
     initEarly: () => { applyCSS(); if (enabled) syncPageType(); },
     init,
-    tick: () => { if (enabled) syncPageType(); },
+    tick: () => { if (enabled) syncPageType({ lightOnly: true }); },
+    onMenuToggle: () => { if (enabled) syncPageType(); },
     buildPane,
     destroy,
     getTimelineWidth: () => settings.timelineWidth

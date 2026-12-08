@@ -256,9 +256,10 @@ test('buildMinimalCss: xtb-* namespace, responsive @media guards, safe selectors
   const defaultCss = buildMinimalCss();
   assertBalancedBraces(defaultCss, 'default settings');
 
-  // Zero legacy xtk references and no undefined interpolations
+  // Zero legacy xtk references, zero :has() selectors, and no undefined interpolations
   assert.equal(/xtk/i.test(defaultCss), false);
   assert.equal(defaultCss.includes('undefined'), false);
+  assert.equal(defaultCss.includes(':has('), false, 'defaultCss must contain zero :has() selectors');
 
   // Responsive breakpoints protect narrow/split viewports
   assert.ok(defaultCss.includes('@media (min-width: 1020px)'));
@@ -272,29 +273,42 @@ test('buildMinimalCss: xtb-* namespace, responsive @media guards, safe selectors
   assert.ok(defaultCss.includes('html[data-xtb-theme="light"]:not(.xtb-chat-page) #sidebar-compose-post'));
   assert.ok(defaultCss.includes('nav[role="navigation"] > .xtb-nav'));
   assert.ok(defaultCss.includes('.xtb-nav__label'));
+  assert.ok(defaultCss.includes('.xtb-lcol'));
+  assert.ok(defaultCss.includes('.xtb-lstk'));
+  assert.ok(defaultCss.includes('.xtb-nt-wrap'));
+  assert.ok(defaultCss.includes('.xtb-no-svg'));
+  assert.ok(defaultCss.includes('.xtb-acct-btn'));
+  assert.ok(defaultCss.includes('.xtb-main-host'));
+  assert.ok(defaultCss.includes('.xtb-main-wrap'));
+  assert.ok(defaultCss.includes('main.xtb-has-sb'));
+  assert.ok(defaultCss.includes('.xtb-wide'));
   assert.ok(defaultCss.includes('var(--xtb-line, rgba(113, 118, 123, .35))'));
   assert.ok(defaultCss.includes('[data-xtb-nav-hide]:not(.xtb-nav)'));
 
   // hideGrok: scoped to html:not(.xtb-grok-page), no parent nuke, excludes follow buttons
   assert.ok(defaultCss.includes('html:not(.xtb-grok-page) a[href="/i/grok"]'));
   assert.ok(defaultCss.includes('html:not(.xtb-grok-page) button[aria-label*="Grok"]'));
-  assert.ok(!defaultCss.includes(':has(> button[aria-label*="Grok"])'));
   assert.ok(defaultCss.includes(':not([data-testid*="follow"])'));
 
-  // hideViewCount: restricted to article [role="group"], no global bare a[href*="/analytics"]
-  assert.ok(defaultCss.includes('article [role="group"] a[href*="/analytics"]'));
+  // hideViewCount: restricted to article [role="group"] outside dialogs + JS-marked .xtb-hide-views, no global bare a[href*="/analytics"]
+  assert.ok(defaultCss.includes('article [role="group"] a[href*="/analytics"]:not([role="dialog"] *):not([aria-modal="true"] *)'));
+  assert.ok(defaultCss.includes('.xtb-hide-views'));
   assert.ok(!/^\s*a\[href\*="\/analytics"\]/m.test(defaultCss));
 
-  // Action bar spread restricted to main tweet action bar
-  assert.ok(defaultCss.includes('article div[role="group"]:has([data-testid="reply"], [data-testid="like"], [data-testid="unlike"])'));
+  // Action bar spread uses JS-marked .xtb-act-bar
+  assert.ok(defaultCss.includes('.xtb-act-bar{width:100% !important;max-width:100% !important;justify-content:space-between !important;}'));
+  assert.ok(defaultCss.includes('.xtb-act-bar > div{max-width:none !important;}'));
 
-  // Search filter preservation, userlist exclusion & closed .xtb-modal exclusion
+  // Right sidebar search-only rules use JS-marked .xtb-sb-box / .xtb-sb-path / [data-xtb-sb-hide="1"] / .xtb-modal-mask
   assert.ok(defaultCss.includes('html:not(.xtb-app-page):not(.xtb-chat-page):not(.xtb-search-page)'));
+  assert.ok(defaultCss.includes('[data-xtb-sb-hide="1"]'));
+  assert.ok(defaultCss.includes('.xtb-sb-box'));
+  assert.ok(defaultCss.includes('.xtb-sb-path'));
+  assert.ok(defaultCss.includes('.xtb-sb-box:focus-within'));
+  assert.ok(defaultCss.includes('.xtb-sb-box.xtb-sb-filled'));
+  assert.ok(defaultCss.includes('html.xtb-modal-mask .xtb-sb-box'));
   assert.ok(defaultCss.includes('[data-testid^="typeahead"]'));
   assert.ok(defaultCss.includes('html:not(.xtb-userlist-page):not(.xtb-search-page)'));
-  assert.ok(defaultCss.includes('html:has([role="dialog"][aria-modal="true"]:not(.xtb-modal), .xtb-overlay.is-open)'));
-  assert.equal(defaultCss.includes('html:has([role="dialog"][aria-modal="true"])'), false);
-  assert.ok(defaultCss.includes('html:has([role="dialog"]:not(.xtb-modal) a[href^="/settings"])'));
 
   // Wide sidebar mode (iconOnlyNav: false, hideRightSidebar: false) uses dynamic leftReserve 310px for Grok
   const wideCss = buildMinimalCss({
@@ -311,10 +325,14 @@ test('buildMinimalCss: xtb-* namespace, responsive @media guards, safe selectors
   });
   assertBalancedBraces(wideCss, 'wide sidebar & all optional hides disabled');
   assert.equal(/xtk/i.test(wideCss), false);
+  assert.equal(wideCss.includes(':has('), false, 'wideCss must contain zero :has() selectors');
   assert.ok(wideCss.includes('@media (min-width: 1020px)'));
   assert.ok(wideCss.includes('calc(100vw - 310px)'));
+  assert.ok(wideCss.includes('.xtb-nav-main'));
+  assert.ok(!wideCss.includes('.xtb-sb-box'));
   assert.ok(!wideCss.includes('a[href="/i/grok"]'));
   assert.ok(!wideCss.includes('a[href*="/analytics"]'));
+  assert.ok(!wideCss.includes('.xtb-hide-views'));
   assert.ok(!wideCss.includes('.xtb-settings-row'));
 });
 
@@ -329,6 +347,7 @@ test('createMinimalModule: exposes v1 contract without touching DOM and evaluate
   assert.equal(typeof mod.initEarly, 'function');
   assert.equal(typeof mod.init, 'function');
   assert.equal(typeof mod.tick, 'function');
+  assert.equal(typeof mod.onMenuToggle, 'function');
   assert.equal(typeof mod.buildPane, 'function');
   assert.equal(typeof mod.destroy, 'function');
   assert.equal(mod.isEnabled(), false);
@@ -588,6 +607,7 @@ test('createMinimalModule: MutationObserver skips fullscreen & video/UI noise mu
     globalThis.cancelAnimationFrame = (id) => { rafQueue.delete(id); };
 
     const styleNodes = new Map();
+    const docListeners = new Map();
     const head = { appendChild(el) { el.parentNode = head; styleNodes.set(el.id, el); } };
     const root = { lang: 'zh-CN', classList: makeClassList(), appendChild(el) { el.parentNode = root; styleNodes.set(el.id, el); } };
     const doc = {
@@ -603,7 +623,13 @@ test('createMinimalModule: MutationObserver skips fullscreen & video/UI noise mu
         if (sel === 'article:not(article article)') articleScans += 1;
         if (sel.includes('.xtb-settings-row')) tagClearScans += 1;
         return [];
-      }
+      },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, new Set());
+        docListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) { docListeners.get(type)?.delete(fn); },
+      dispatch(type) { for (const fn of Array.from(docListeners.get(type) || [])) fn({ type, target: doc }); }
     };
 
     globalThis.window = {
@@ -643,11 +669,23 @@ test('createMinimalModule: MutationObserver skips fullscreen & video/UI noise mu
     const timelineTarget = makeTarget(null);
     doc.fullscreenElement = {};
     moCallback([{ target: timelineTarget }]);
+    doc.dispatch('fullscreenchange'); // entering fullscreen must not trigger catch-up
     doc.fullscreenElement = null;
     doc.webkitFullscreenElement = {};
     moCallback([{ target: timelineTarget }]);
+    doc.dispatch('webkitfullscreenchange'); // entering webkit fullscreen must not trigger catch-up
     doc.webkitFullscreenElement = null;
     assert.equal(rafScheduled, 0, 'mutations during fullscreen must not schedule mutRaf');
+
+    // 2b. Exiting fullscreen triggers mutRaf catch-up scan
+    doc.dispatch('fullscreenchange');
+    assert.equal(rafScheduled, 1, 'exiting fullscreen must schedule mutRaf catch-up');
+    for (const [id, fn] of Array.from(rafQueue.entries())) { rafQueue.delete(id); fn(); }
+    doc.dispatch('webkitfullscreenchange');
+    assert.equal(rafScheduled, 2, 'exiting webkit fullscreen must schedule mutRaf catch-up');
+    for (const [id, fn] of Array.from(rafQueue.entries())) { rafQueue.delete(id); fn(); }
+    rafScheduled = 0;
+    articleScans = 0;
 
     // 3. Normal timeline mutations (including mixed with noise) still trigger mutRaf scan
     moCallback([{ target: makeTarget('videoPlayer') }, { target: timelineTarget }]);
@@ -741,6 +779,479 @@ test('createMinimalModule: media modal route switches (/photo/1 -> /photo/2) ski
     mod.destroy();
   } finally {
     router.onChange = origOnChange;
+    storage.remove(STORAGE_KEYS.MINIMAL_ENABLED);
+    storage.remove(STORAGE_KEYS.MINIMAL_SETTINGS);
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
+function createQueryableDom() {
+  const styleNodes = new Map();
+  const docListeners = new Map();
+
+  function matchesSimple(el, sel) {
+    let s = sel.trim();
+    if (!s || !el) return false;
+    // Handle :not(...) clauses
+    const nots = [];
+    s = s.replace(/:not\(([^()]+)\)/g, (_, inner) => { nots.push(inner.trim()); return ''; });
+    for (const neg of nots) if (matchesSelector(el, neg)) return false;
+
+    // Extract attributes [...]
+    const attrs = [];
+    s = s.replace(/\[([^\]]+)\]/g, (_, inner) => { attrs.push(inner.trim()); return ''; });
+    for (const a of attrs) {
+      const m = a.match(/^([\w-]+)(?:([*^$]?=)["']?([^"']*)["']?)?$/);
+      if (!m) return false;
+      const [, name, op, val] = m;
+      const actual = el.getAttribute(name);
+      if (actual === null) return false;
+      if (op === '=' && actual !== val) return false;
+      if (op === '^=' && !actual.startsWith(val)) return false;
+      if (op === '*=' && !actual.includes(val)) return false;
+      if (op === '$=' && !actual.endsWith(val)) return false;
+    }
+
+    // Extract #id and .class
+    const ids = [], classes = [];
+    s = s.replace(/#([\w-]+)/g, (_, id) => { ids.push(id); return ''; });
+    s = s.replace(/\.([\w-]+)/g, (_, cls) => { classes.push(cls); return ''; });
+    for (const id of ids) if (el.id !== id) return false;
+    for (const cls of classes) if (!el.classList.contains(cls)) return false;
+
+    const tag = s.trim();
+    if (tag && tag !== '*' && el.tagName !== tag.toUpperCase()) return false;
+    return true;
+  }
+
+  function matchesComplex(el, sel) {
+    const tokens = sel.trim().replace(/\s*>\s*/g, ' > ').split(/\s+/);
+    let idx = tokens.length - 1;
+    if (!matchesSimple(el, tokens[idx])) return false;
+    let cur = el;
+    idx -= 1;
+    while (idx >= 0) {
+      if (tokens[idx] === '>') {
+        idx -= 1;
+        cur = cur.parentElement;
+        if (!cur || !matchesSimple(cur, tokens[idx])) return false;
+        idx -= 1;
+      } else {
+        const want = tokens[idx];
+        let found = null;
+        for (let p = cur.parentElement; p; p = p.parentElement) {
+          if (matchesSimple(p, want)) { found = p; break; }
+        }
+        if (!found) return false;
+        cur = found;
+        idx -= 1;
+      }
+    }
+    return true;
+  }
+
+  function matchesSelector(el, selectorList) {
+    return selectorList.split(',').some((part) => matchesComplex(el, part));
+  }
+
+  function collect(rootNode, sel, out = []) {
+    for (const c of rootNode.children || []) {
+      if (matchesSelector(c, sel)) out.push(c);
+      collect(c, sel, out);
+    }
+    return out;
+  }
+
+  function makeEl(tag, attrs = {}, cls = []) {
+    const attrMap = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      value: '',
+      parentNode: null,
+      parentElement: null,
+      children,
+      classList: makeClassList(cls),
+      textContent: '',
+      get childElementCount() { return children.length; },
+      appendChild(child) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        child.parentNode = el;
+        child.parentElement = el;
+        children.push(child);
+        if ((el === head || el === root) && child.id) styleNodes.set(child.id, child);
+        return child;
+      },
+      removeChild(child) {
+        const i = children.indexOf(child);
+        if (i >= 0) children.splice(i, 1);
+        child.parentNode = null;
+        child.parentElement = null;
+        return child;
+      },
+      setAttribute(k, v) {
+        attrMap.set(k, String(v));
+        if (k === 'id') el.id = String(v);
+      },
+      getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+      removeAttribute(k) { attrMap.delete(k); if (k === 'id') el.id = ''; },
+      matches(sel) { return matchesSelector(el, sel); },
+      closest(sel) {
+        for (let cur = el; cur; cur = cur.parentElement) if (matchesSelector(cur, sel)) return cur;
+        return null;
+      },
+      querySelector(sel) { return collect(el, sel)[0] || null; },
+      querySelectorAll(sel) { return collect(el, sel); },
+      getElementsByTagName(t) { return collect(el, t); }
+    };
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  }
+
+  const root = makeEl('html');
+  root.lang = 'zh-CN';
+  const head = makeEl('head');
+  const body = makeEl('body');
+  root.appendChild(head);
+  root.appendChild(body);
+
+  const doc = {
+    documentElement: root,
+    head,
+    body,
+    getElementById(id) { return styleNodes.get(id) || null; },
+    createElement(tag) { return makeEl(tag); },
+    querySelector(sel) { return collect(root, sel)[0] || null; },
+    querySelectorAll(sel) { return collect(root, sel); },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { docListeners.get(type)?.delete(fn); },
+    dispatch(type, event) {
+      for (const fn of Array.from(docListeners.get(type) || [])) fn(event);
+    }
+  };
+
+  return { doc, root, head, body, makeEl, docListeners };
+}
+
+test('createMinimalModule: JS structural marks (search-only sidebar, modal-mask, wide, act-bar, hide-views, UserCell topics) and full cleanup', () => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+
+  try {
+    const { doc, root, body, makeEl } = createQueryableDom();
+    const win = {
+      innerWidth: 1280,
+      location: { pathname: '/home', search: '' },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+    globalThis.document = doc;
+    globalThis.window = win;
+
+    // Build realistic X.com-like DOM tree
+    const reactRoot = makeEl('div', { id: 'react-root' });
+    const appWrap = makeEl('div');
+    const header = makeEl('header', { role: 'banner' });
+    const bannerNav = makeEl('nav', { role: 'navigation' });
+    const ntWrap = makeEl('div');
+    const ntBtn = makeEl('a', { 'data-testid': 'SideNav_NewTweet_Button' }); // no svg -> .xtb-no-svg
+    ntWrap.appendChild(ntBtn);
+    header.appendChild(bannerNav);
+    header.appendChild(ntWrap);
+
+    const main = makeEl('main');
+    const md1 = makeEl('div');
+    const md2 = makeEl('div');
+    const md3 = makeEl('div');
+    const pc = makeEl('div', { 'data-testid': 'primaryColumn' });
+    const pcD1 = makeEl('div');
+    const pcD2 = makeEl('div');
+    const section = makeEl('section');
+    const secDiv = makeEl('div');
+    const listUl = makeEl('ul');
+
+    // Normal tweet with action bar, analytics view count, and an inner carousel ul (must NOT get .xtb-wide)
+    const normalTweet = makeEl('article');
+    normalTweet.appendChild(makeEl('div', { 'data-testid': 'tweetText' }));
+    const carouselWrap = makeEl('div');
+    carouselWrap.appendChild(makeEl('ul'));
+    normalTweet.appendChild(carouselWrap);
+    const actGroup = makeEl('div', { role: 'group' });
+    actGroup.appendChild(makeEl('button', { 'data-testid': 'reply' }));
+    const viewWrap = makeEl('div');
+    viewWrap.appendChild(makeEl('a', { href: '/u/status/1/analytics' }));
+    actGroup.appendChild(viewWrap);
+    normalTweet.appendChild(actGroup);
+
+    // Non-action group inside article (no reply/like/unlike -> must NOT get .xtb-act-bar)
+    const nonActGroup = makeEl('div', { role: 'group' });
+    normalTweet.appendChild(nonActGroup);
+
+    // Suggested UserCell article without tweetText/time -> must get .xtb-hide-topic
+    const suggestUserArt = makeEl('article');
+    suggestUserArt.appendChild(makeEl('div', { 'data-testid': 'UserCell' }));
+
+    // Tweet containing UserCell AND tweetText -> must NOT get .xtb-hide-topic
+    const quoteUserArt = makeEl('article');
+    quoteUserArt.appendChild(makeEl('div', { 'data-testid': 'UserCell' }));
+    quoteUserArt.appendChild(makeEl('div', { 'data-testid': 'tweetText' }));
+
+    section.appendChild(secDiv);
+    secDiv.appendChild(listUl);
+    section.appendChild(normalTweet);
+    section.appendChild(suggestUserArt);
+    section.appendChild(quoteUserArt);
+    pcD2.appendChild(section);
+    pcD1.appendChild(pcD2);
+    pc.appendChild(pcD1);
+
+    // Right sidebarColumn with search form (including a filled hidden input) + typeahead listbox + trends section + footer nav + UserCell article
+    const sb = makeEl('div', { 'data-testid': 'sidebarColumn' });
+    const sbInner = makeEl('div');
+    const sbSearchWrap = makeEl('div');
+    const searchForm = makeEl('form', { role: 'search' });
+    const hiddenInput = makeEl('input', { type: 'hidden' });
+    hiddenInput.type = 'hidden';
+    hiddenInput.value = 'csrf-token';
+    const searchInput = makeEl('input', { role: 'combobox' });
+    searchInput.type = 'text';
+    searchForm.appendChild(hiddenInput);
+    searchForm.appendChild(searchInput);
+    sbSearchWrap.appendChild(searchForm);
+    const typeaheadBox = makeEl('div');
+    typeaheadBox.appendChild(makeEl('div', { role: 'listbox' }));
+    const trendsWrap = makeEl('div');
+    trendsWrap.appendChild(makeEl('section'));
+    const sbFooterNav = makeEl('nav');
+    const sbUserArt = makeEl('article');
+    sbUserArt.appendChild(makeEl('div', { 'data-testid': 'UserCell' }));
+    sbInner.appendChild(sbSearchWrap);
+    sbInner.appendChild(typeaheadBox);
+    sbInner.appendChild(trendsWrap);
+    sbInner.appendChild(sbUserArt);
+    sb.appendChild(sbInner);
+    sb.appendChild(sbFooterNav);
+
+    // Hydrating aside without search form yet, but containing a section child -> hide child, keep shell unlocked
+    const hydratingAside = makeEl('aside');
+    const hydratingTrends = makeEl('section');
+    hydratingAside.appendChild(hydratingTrends);
+
+    // Top-level empty aside without search form or section/aside/nav -> must get data-xtb-sb-hide="1"
+    const emptyAside = makeEl('aside');
+
+    // Closed .xtb-modal (must NOT trigger xtb-modal-mask) and Xtoolbox overlay for onMenuToggle
+    const xtbModal = makeEl('div', { role: 'dialog', 'aria-modal': 'true' }, ['xtb-modal']);
+    const xtbOverlay = makeEl('div', {}, ['xtb-overlay']);
+
+    // Analytics & action bar inside dialog must NOT get .xtb-hide-views or .xtb-act-bar
+    const dlg = makeEl('div', { role: 'dialog' });
+    const dlgArt = makeEl('article');
+    const dlgGroup = makeEl('div', { role: 'group' });
+    dlgGroup.appendChild(makeEl('button', { 'data-testid': 'reply' }));
+    const dlgViewWrap = makeEl('div');
+    dlgViewWrap.appendChild(makeEl('a', { href: '/u/status/2/analytics' }));
+    dlgGroup.appendChild(dlgViewWrap);
+    dlgArt.appendChild(dlgGroup);
+    dlg.appendChild(dlgArt);
+
+    md3.appendChild(pc);
+    md3.appendChild(sb);
+    md2.appendChild(md3);
+    md1.appendChild(md2);
+    main.appendChild(md1);
+    appWrap.appendChild(header);
+    appWrap.appendChild(main);
+    reactRoot.appendChild(appWrap);
+    body.appendChild(reactRoot);
+    body.appendChild(hydratingAside);
+    body.appendChild(emptyAside);
+    body.appendChild(xtbModal);
+    body.appendChild(xtbOverlay);
+    body.appendChild(dlg);
+
+    // Instrument querySelectorAll to verify diff-based cleanup (no 15x full-doc class scans) & zero idle tick scans
+    const origQsa = doc.querySelectorAll;
+    const seenQsa = [];
+    doc.querySelectorAll = (sel) => { seenQsa.push(sel); return origQsa(sel); };
+
+    const mod = createMinimalModule();
+    mod.setEnabled(true);
+
+    // Diff-based prevMarks must never run per-class full-document reverse scans during syncLayoutMarks
+    assert.equal(seenQsa.includes('.xtb-sb-box'), false, 'syncLayoutMarks must use prevMarks diff instead of scanning .xtb-sb-box');
+    assert.equal(seenQsa.includes('.xtb-wide'), false, 'syncLayoutMarks must use prevMarks diff instead of scanning .xtb-wide');
+    assert.equal(seenQsa.includes('[data-xtb-sb-hide]'), false, 'syncLayoutMarks must use prevMarks diff instead of scanning [data-xtb-sb-hide]');
+
+    // Idle tick() with unchanged html state classes must skip syncLayoutMarks entirely
+    seenQsa.length = 0;
+    mod.tick();
+    assert.equal(seenQsa.length, 0, 'steady-state tick() must not rescan layout marks');
+
+    // Structural host/wrap/wide/header marks
+    assert.equal(reactRoot.classList.contains('xtb-main-host'), true);
+    assert.equal(appWrap.classList.contains('xtb-main-wrap'), true);
+    assert.equal(appWrap.classList.contains('xtb-nav-main'), true);
+    assert.equal(main.classList.contains('xtb-has-sb'), true);
+    assert.equal(md3.classList.contains('xtb-wide'), true);
+    assert.equal(pcD2.classList.contains('xtb-wide'), true);
+    assert.equal(secDiv.classList.contains('xtb-wide'), true);
+    assert.equal(carouselWrap.classList.contains('xtb-wide'), false, 'article carousel ul wrapper must not get .xtb-wide');
+    assert.equal(ntWrap.classList.contains('xtb-nt-wrap'), true);
+    assert.equal(ntBtn.classList.contains('xtb-no-svg'), true);
+
+    // Action bar mark skips dialog groups
+    assert.equal(actGroup.classList.contains('xtb-act-bar'), true);
+    assert.equal(nonActGroup.classList.contains('xtb-act-bar'), false);
+    assert.equal(dlgGroup.classList.contains('xtb-act-bar'), false, 'dialog action bar must not get .xtb-act-bar');
+
+    // Right sidebar search-only marks: keep search path & typeahead, hide trends/nav/empty aside; hydrating shell stays unlocked
+    assert.equal(sb.classList.contains('xtb-sb-box'), true);
+    assert.equal(sbInner.classList.contains('xtb-sb-path'), true);
+    assert.equal(sbSearchWrap.classList.contains('xtb-sb-path'), true);
+    assert.equal(trendsWrap.getAttribute('data-xtb-sb-hide'), '1');
+    assert.equal(sbFooterNav.getAttribute('data-xtb-sb-hide'), '1');
+    assert.equal(typeaheadBox.getAttribute('data-xtb-sb-hide'), null, 'typeahead listbox sibling must stay visible');
+    assert.equal(hydratingAside.getAttribute('data-xtb-sb-hide'), null, 'hydrating aside shell must not be locked with data-xtb-sb-hide');
+    assert.equal(hydratingTrends.getAttribute('data-xtb-sb-hide'), '1', 'child section inside hydrating aside must be hidden');
+    assert.equal(emptyAside.getAttribute('data-xtb-sb-hide'), '1');
+    assert.equal(sb.classList.contains('xtb-sb-filled'), false, 'hidden input value must not mark .xtb-sb-filled');
+
+    // Delegated input / change / focusout / reset events toggle .xtb-sb-filled
+    searchInput.value = 'xtoolbox';
+    doc.dispatch('input', { type: 'input', target: searchInput });
+    assert.equal(sb.classList.contains('xtb-sb-filled'), true);
+    searchInput.value = '';
+    doc.dispatch('focusout', { type: 'focusout', target: searchInput });
+    assert.equal(sb.classList.contains('xtb-sb-filled'), false);
+    searchInput.value = 'query';
+    doc.dispatch('change', { type: 'change', target: searchInput });
+    assert.equal(sb.classList.contains('xtb-sb-filled'), true);
+    searchInput.value = '';
+    doc.dispatch('reset', { type: 'reset', target: searchForm });
+    assert.equal(sb.classList.contains('xtb-sb-filled'), false);
+
+    // onMenuToggle immediately syncs html.xtb-modal-mask when Xtoolbox overlay opens/closes
+    assert.equal(root.classList.contains('xtb-modal-mask'), false);
+    xtbOverlay.classList.add('is-open');
+    mod.onMenuToggle();
+    assert.equal(root.classList.contains('xtb-modal-mask'), true);
+    xtbOverlay.classList.remove('is-open');
+    mod.onMenuToggle();
+    assert.equal(root.classList.contains('xtb-modal-mask'), false);
+
+    // Native aria-modal dialog also toggles .xtb-modal-mask
+    dlg.setAttribute('aria-modal', 'true');
+    mod.tick();
+    assert.equal(root.classList.contains('xtb-modal-mask'), true);
+    dlg.removeAttribute('aria-modal');
+    mod.tick();
+    assert.equal(root.classList.contains('xtb-modal-mask'), false);
+
+    // hideViewCount marks timeline group wrapper, skips dialog analytics
+    assert.equal(viewWrap.classList.contains('xtb-hide-views'), true);
+    assert.equal(dlgViewWrap.classList.contains('xtb-hide-views'), false);
+
+    // hideTopicsSuggestions folds UserCell-only articles (primary & sidebar) without touching real tweets
+    assert.equal(suggestUserArt.classList.contains('xtb-hide-topic'), true);
+    assert.equal(sbUserArt.classList.contains('xtb-hide-topic'), true);
+    assert.equal(quoteUserArt.classList.contains('xtb-hide-topic'), false);
+
+    // Switching to /search clears right sidebar collapse marks via prevMarks diff so search filters stay visible
+    win.location.pathname = '/search';
+    win.location.search = '?q=test';
+    mod.tick();
+    assert.equal(root.classList.contains('xtb-search-page'), true);
+    assert.equal(root.classList.contains('xtb-sb-collapsed'), false);
+    assert.equal(sb.classList.contains('xtb-sb-box'), false);
+    assert.equal(trendsWrap.getAttribute('data-xtb-sb-hide'), null);
+    assert.equal(hydratingTrends.getAttribute('data-xtb-sb-hide'), null);
+    assert.equal(emptyAside.getAttribute('data-xtb-sb-hide'), null);
+
+    // Opening a photo modal over /search: tick() & onMenuToggle() only update xtb-modal-mask, preserving search page state
+    win.location.pathname = '/u/status/12345/photo/1';
+    win.location.search = '';
+    xtbOverlay.classList.add('is-open');
+    mod.tick();
+    assert.equal(root.classList.contains('xtb-modal-mask'), true);
+    assert.equal(root.classList.contains('xtb-search-page'), true, 'photo modal must preserve background xtb-search-page');
+    assert.equal(root.classList.contains('xtb-sb-collapsed'), false, 'photo modal must not collapse search sidebar');
+    assert.equal(trendsWrap.getAttribute('data-xtb-sb-hide'), null);
+    xtbOverlay.classList.remove('is-open');
+    mod.onMenuToggle();
+    assert.equal(root.classList.contains('xtb-modal-mask'), false);
+    assert.equal(root.classList.contains('xtb-search-page'), true);
+
+    // Back to /home then disable -> 100% cleanup of every class and attribute
+    win.location.pathname = '/home';
+    win.location.search = '';
+    dlg.setAttribute('aria-modal', 'true');
+    mod.tick();
+    assert.equal(sb.classList.contains('xtb-sb-box'), true);
+    assert.equal(root.classList.contains('xtb-modal-mask'), true);
+
+    mod.setEnabled(false);
+    assert.equal(root.classList.contains('xtb-modal-mask'), false);
+    assert.equal(reactRoot.classList.contains('xtb-main-host'), false);
+    assert.equal(appWrap.classList.contains('xtb-main-wrap'), false);
+    assert.equal(appWrap.classList.contains('xtb-nav-main'), false);
+    assert.equal(main.classList.contains('xtb-has-sb'), false);
+    assert.equal(md3.classList.contains('xtb-wide'), false);
+    assert.equal(pcD2.classList.contains('xtb-wide'), false);
+    assert.equal(secDiv.classList.contains('xtb-wide'), false);
+    assert.equal(ntWrap.classList.contains('xtb-nt-wrap'), false);
+    assert.equal(ntBtn.classList.contains('xtb-no-svg'), false);
+    assert.equal(actGroup.classList.contains('xtb-act-bar'), false);
+    assert.equal(sb.classList.contains('xtb-sb-box'), false);
+    assert.equal(sbInner.classList.contains('xtb-sb-path'), false);
+    assert.equal(trendsWrap.getAttribute('data-xtb-sb-hide'), null);
+    assert.equal(hydratingTrends.getAttribute('data-xtb-sb-hide'), null);
+    assert.equal(sbFooterNav.getAttribute('data-xtb-sb-hide'), null);
+    assert.equal(emptyAside.getAttribute('data-xtb-sb-hide'), null);
+    assert.equal(viewWrap.classList.contains('xtb-hide-views'), false);
+    assert.equal(suggestUserArt.classList.contains('xtb-hide-topic'), false);
+
+    // Input listener is detached after setEnabled(false)
+    searchInput.value = 'still-typing';
+    doc.dispatch('input', { type: 'input', target: searchInput });
+    assert.equal(sb.classList.contains('xtb-sb-filled'), false);
+
+    // Fallback left sidebar (no header[role="banner"] nav) marks .xtb-lcol/.xtb-lstk/.xtb-acct-btn (excluding nav buttons) and destroy() cleans them
+    appWrap.removeChild(header);
+    const lcol = makeEl('div'), l3 = makeEl('div'), lstk = makeEl('div'), l1 = makeEl('div');
+    const fallbackNav = makeEl('nav');
+    const navImgBtn = makeEl('button');
+    navImgBtn.appendChild(makeEl('img'));
+    fallbackNav.appendChild(navImgBtn);
+    const acctBtn = makeEl('button');
+    acctBtn.appendChild(makeEl('img'));
+    l1.appendChild(fallbackNav);
+    lstk.appendChild(l1);
+    lstk.appendChild(acctBtn);
+    l3.appendChild(lstk);
+    lcol.appendChild(l3);
+    appWrap.appendChild(lcol);
+
+    mod.setEnabled(true);
+    assert.equal(lcol.classList.contains('xtb-lcol'), true);
+    assert.equal(lstk.classList.contains('xtb-lstk'), true);
+    assert.equal(acctBtn.classList.contains('xtb-acct-btn'), true);
+    assert.equal(navImgBtn.classList.contains('xtb-acct-btn'), false, 'button inside nav must not get .xtb-acct-btn');
+
+    mod.destroy();
+    assert.equal(lcol.classList.contains('xtb-lcol'), false);
+    assert.equal(lstk.classList.contains('xtb-lstk'), false);
+    assert.equal(acctBtn.classList.contains('xtb-acct-btn'), false);
+    assert.equal(sb.classList.contains('xtb-sb-box'), false);
+    assert.equal(trendsWrap.getAttribute('data-xtb-sb-hide'), null);
+  } finally {
     storage.remove(STORAGE_KEYS.MINIMAL_ENABLED);
     storage.remove(STORAGE_KEYS.MINIMAL_SETTINGS);
     if (prevDocument === undefined) delete globalThis.document;

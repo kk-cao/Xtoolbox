@@ -232,7 +232,7 @@ test('clampH: clamps to [72, 360], rounds valid numbers, falls back to 180 on in
   assert.equal(clampH({}), 180);
 });
 
-test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, excludes modals & emojis, balanced braces', () => {
+test('buildShortMediaCss: zero :has(), uses xtb-m-* classes, preserves portrait aspect-ratio, fitMode & cards contracts, balanced braces', () => {
   const variants = [
     { height: 180, fitMode: true, cards: true },
     { height: 240, fitMode: false, cards: true },
@@ -243,21 +243,13 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
   for (const state of variants) {
     const css = buildShortMediaCss(state);
     assertBalancedCssBraces(css);
+    assert.ok(!css.includes(':has('), 'CSS must contain strictly ZERO :has() selectors');
     assert.ok(css.includes(`:root { --xtb-media-h: ${clampH(state.height)}px; }`));
     assert.ok(css.includes('var(--xtb-media-h)'));
-    assert.ok(css.includes('html.xtb-media-on main article:not(article article)'));
+    assert.ok(css.includes('html.xtb-media-on main article:not(article article):not(.xtb-media-skip):not(.xtb-media-fs):not(#layers *):not([role="dialog"] *)'));
     assert.ok(!css.includes('xtb-media-fs-active'), 'must not toggle html.xtb-media-fs-active global reflow class');
-    assert.ok(css.includes(':not(.xtb-media-skip):not(.xtb-media-fs)'));
-    assert.ok(css.includes(':not(:has(:fullscreen))'), 'must exclude fullscreen containers natively');
     assert.ok(!css.includes('xsm-'), 'legacy xsm-* prefix must be fully removed');
     assert.ok(!css.includes('--xsm-h'), 'legacy --xsm-h variable must be fully removed');
-    assert.ok(css.includes(':not(#layers *)'), 'must exclude #layers');
-    assert.ok(css.includes(':not([role="dialog"] *)'), 'must exclude [role="dialog"]');
-    assert.ok(css.includes(':not([aria-modal="true"] *)'), 'must exclude [aria-modal="true"]');
-    assert.ok(
-      css.includes("div[style*='padding-bottom']:has([data-testid='ScrollSnap-List']):not(:has([role='group'])):not(:has([lang]))"),
-      'carousel padding-bottom reset must guard against collapsing tweet body'
-    );
 
     // Must NOT override native fullscreen/modal video layout with !important rules
     assert.ok(!css.includes(':fullscreen video'), 'must not override native :fullscreen video layout');
@@ -267,46 +259,28 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
     assert.ok(!/^:fullscreen/m.test(css), 'unscoped :fullscreen rule must not exist');
     assert.ok(!/^#layers /m.test(css), 'unscoped #layers rule must not exist');
 
-    // Photo wrapper & tweet-body guards (must NOT collapse inner photo spacer divs to 0px
-    // and must NOT unset aspect-ratio or collapse flex-start wrappers to width: 0)
-    assert.ok(
-      css.includes("div[style*='aspect-ratio']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))")
-    );
-    const photoAspectBlock = css.match(/div\[style\*='aspect-ratio'\]:has\(a\[href\*='\/photo\/'\]\)[\s\S]*?\}/);
-    assert.ok(photoAspectBlock, 'aspect-ratio photo block must exist');
-    assert.ok(!photoAspectBlock[0].includes('aspect-ratio: unset'), 'must preserve aspect-ratio so flex-start portrait photos keep width');
+    // Photo aspect-ratio (.xtb-m-par) must preserve aspect-ratio so flex-start portrait photos keep width
+    const photoAspectBlock = css.match(/\.xtb-m-par \{[\s\S]*?\}/);
+    assert.ok(photoAspectBlock, '.xtb-m-par block must exist');
+    assert.ok(!photoAspectBlock[0].includes('aspect-ratio: unset'), 'must preserve aspect-ratio on .xtb-m-par');
     assert.ok(photoAspectBlock[0].includes('height: var(--xtb-media-h) !important;'));
+    assert.ok(photoAspectBlock[0].includes('max-width: 100% !important;'));
+    assert.ok(photoAspectBlock[0].includes('overflow: hidden !important;'));
 
-    const videoAspectBlock = css.match(/div\[style\*='aspect-ratio'\]:has\(video\)[\s\S]*?\}/);
-    assert.ok(videoAspectBlock, 'aspect-ratio video block must exist');
-    assert.ok(videoAspectBlock[0].includes('align-self: stretch !important;'), 'aspect-ratio video block must stretch flex-start width');
-    assert.ok(videoAspectBlock[0].includes('width: 100% !important;'), 'aspect-ratio video block must take full width');
-    assert.ok(videoAspectBlock[0].includes('aspect-ratio: unset !important;'), 'aspect-ratio video block must unset aspect-ratio for full-width video container');
-    assert.ok(
-      css.includes("div:has(> div[style*='aspect-ratio'] video):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
-      'flex-start outer wrapper around aspect-ratio video must stretch width using flat :has()'
-    );
+    // Video aspect-ratio (.xtb-m-var) must stretch full width and unset aspect-ratio
+    const videoAspectBlock = css.match(/\.xtb-m-var \{[\s\S]*?\}/);
+    assert.ok(videoAspectBlock, '.xtb-m-var block must exist');
+    assert.ok(videoAspectBlock[0].includes('align-self: stretch !important;'), '.xtb-m-var must stretch flex-start width');
+    assert.ok(videoAspectBlock[0].includes('width: 100% !important;'), '.xtb-m-var must take full width');
+    assert.ok(videoAspectBlock[0].includes('aspect-ratio: unset !important;'), '.xtb-m-var must unset aspect-ratio');
 
-    assert.ok(
-      css.includes("div:has(> a[href*='/photo/']):not([style*='aspect-ratio']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
-      'direct photo link parent must guard against collapsing tweet text'
-    );
-    assert.ok(
-      css.includes("div:has(> div > a[href*='/photo/']):not([style*='aspect-ratio']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
-      '2-level photo link ancestor must guard against collapsing tweet text'
-    );
-    assert.ok(
-      css.includes("div:has(> div[style*='padding-bottom'] a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
-      'flex-start outer wrapper around padding-bottom photo must stretch width using flat :has()'
-    );
-    assert.ok(
-      !/:has\([^)]*:has\(/.test(css),
-      'CSS must NOT contain nested :has(...:has(...)) which browsers drop as invalid'
-    );
-    assert.ok(
-      css.includes("div[style*='padding-bottom']:has(a[href*='/photo/']):not(:has([role='group'])):not(:has([lang])):not(:has(article))"),
-      'outer padding-bottom rule must target wrapper containing photo link, not inner tweetPhoto spacer'
-    );
+    // Flex-start stretch shell (.xtb-m-st) & outer padding-bottom (.xtb-m-pb)
+    const stretchBlock = css.match(/\.xtb-m-st \{[\s\S]*?\}/);
+    assert.ok(stretchBlock && stretchBlock[0].includes('align-self: stretch !important;') && stretchBlock[0].includes('width: 100% !important;'));
+    const pbBlock = css.match(/\.xtb-m-pb \{[\s\S]*?\}/);
+    assert.ok(pbBlock && pbBlock[0].includes('padding-bottom: 0 !important;') && pbBlock[0].includes('align-self: stretch !important;'));
+
+    // Must NOT zero inner photo spacer padding-bottom
     assert.ok(
       !css.includes("a[href*='/photo/'] div[style*='padding-bottom']"),
       'must NOT zero inner photo spacer padding-bottom (causes blank black photo boxes on real X.com)'
@@ -315,13 +289,18 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
       !css.includes("[data-testid='tweetPhoto'] div[style*='padding-bottom']"),
       'must NOT zero tweetPhoto inner spacer padding-bottom'
     );
+
+    // Cards toggle contract
+    assert.equal(css.includes('.xtb-m-cl'), state.cards);
+    assert.equal(css.includes('.xtb-m-cl-lg'), state.cards);
+    assert.equal(css.includes('.xtb-m-at'), state.cards);
   }
 
   const fullCss = buildShortMediaCss({ height: 180, fitMode: true, cards: true });
   assert.ok(fullCss.includes("img:not([src*='/emoji/'])"), 'must exclude external emoji images');
   assert.ok(fullCss.includes("[data-testid='article-cover-image']"));
   assert.ok(fullCss.includes("[data-testid='articleCoverImage']"));
-  assert.ok(fullCss.includes("div[style*='--article-tone']"));
+  assert.ok(fullCss.includes('.xtb-m-at'));
   assert.ok(fullCss.includes('background-size: contain !important;'), 'fitMode must handle tweetPhoto background layer');
   const fitPhotoImgBlock = fullCss.match(/\[data-testid='tweetPhoto'\] img,\n[^\n]*a\[href\*='\/photo\/'\] img \{[\s\S]*?\}/);
   assert.ok(fitPhotoImgBlock, 'fitMode photo img block must exist');
@@ -336,30 +315,15 @@ test('buildShortMediaCss: uses xtb-* namespace, clamps photo inner ratio boxes, 
   assert.ok(coverCss.includes('background-size: cover !important;'), 'cover mode must set background-size: cover');
 
   // Video outer containers must not force overflow: hidden (preserves quality menu popup)
-  // and must only match direct child divs containing <video> (preserves source pill / control bar)
+  // and must use .xtb-m-vw instead of indiscriminately matching > div
   const videoOuterBlock = fullCss.match(/\[data-testid='videoPlayer'\][\s\S]*?\}/);
   assert.ok(videoOuterBlock);
   assert.ok(!videoOuterBlock[0].includes('overflow: hidden'));
-  assert.ok(videoOuterBlock[0].includes("[data-testid='videoPlayer'] > div:has(video)"));
-  assert.ok(videoOuterBlock[0].includes("[data-testid='videoComponent'] > div:has(video)"));
+  assert.ok(videoOuterBlock[0].includes('.xtb-m-vw'));
   assert.ok(
     !/\[data-testid='video(?:Player|Component)'\] > div[, {]/.test(fullCss),
     'must not indiscriminately match non-video direct child divs of videoPlayer/videoComponent'
   );
-
-  // External link selectors must stay scoped to card.wrapper and exclude emoji images
-  const httpLinkLines = fullCss.split('\n').filter((line) => line.includes("a[href^='http']"));
-  assert.ok(httpLinkLines.length > 0);
-  for (const line of httpLinkLines) {
-    assert.ok(
-      line.includes("[data-testid='card.wrapper']"),
-      `external link selector must be scoped to card.wrapper: ${line}`
-    );
-    assert.ok(
-      line.includes(":not([src*='/emoji/'])"),
-      `external link image selector must exclude emojis: ${line}`
-    );
-  }
 });
 
 test('createAutoplayBlockedError: prefers pageWindow.DOMException and falls back to Error', () => {
@@ -632,6 +596,7 @@ test('hover preview: uses #xtb-hover-preview, hides on blur and detached host, s
     flushTimers();
     const previewBox = appended.find((el) => el.id === 'xtb-hover-preview');
     assert.ok(previewBox, 'preview box should mount with #xtb-hover-preview');
+    assert.equal(previewBox.className, 'xtb-ui', 'hover preview must carry xtb-ui class to avoid triggering minimal MO');
     const previewImg = previewBox.children[0];
     previewImg.onload?.();
     assert.equal(previewBox.style.opacity, '1');
@@ -863,32 +828,35 @@ test('photo modal route change: does not flip background timeline xtb-media-skip
     });
     artQueries = 0;
 
-    // 1. Open photo modal from /home -> /alice/status/123456/photo/1
+    // 1. Open photo modal from /home -> /alice/status/123456/photo/1 and switch slide to /photo/2
     nav('/alice/status/123456/photo/1');
+    nav('/alice/status/123456/photo/2');
     assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false, 'detailFull must not flip art0 on photo modal');
     assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false, 'comments:false must not flip art1 on photo modal');
-    assert.equal(styleWrites, 0, 'opening photo modal must not rewrite xtb-media-styles');
-    assert.equal(artQueries, 0, 'opening photo modal must not re-scan timeline articles');
+    assert.equal(styleWrites, 0, 'opening/switching photo modal must not rewrite xtb-media-styles');
+    assert.equal(artQueries, 0, 'opening/switching photo modal must not re-scan timeline articles');
 
-    // 2. Close photo modal back to /home
+    // 2. Close photo modal back to /home -> schedules 1 catch-up decorate via wasModal without rebuilding CSS
     nav('/home');
     assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false);
     assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false);
     assert.equal(styleWrites, 0, 'closing photo modal back to /home must not rewrite xtb-media-styles');
-    assert.equal(artQueries, 0, 'returning to same /home path must skip redundant decorate');
+    assert.equal(artQueries, 1, 'closing photo modal back to /home must run 1 catch-up decorate');
+    nav('/home');
+    assert.equal(artQueries, 1, 'subsequent same /home emission must skip redundant decorate');
 
     // 2b. Open video modal from /home -> /alice/status/123456/video/1 and close back to /home
     nav('/alice/status/123456/video/1');
     assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false, 'detailFull must not flip art0 on video modal');
     assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false, 'comments:false must not flip art1 on video modal');
     assert.equal(styleWrites, 0, 'opening video modal must not rewrite xtb-media-styles');
-    assert.equal(artQueries, 0, 'opening video modal must not re-scan timeline articles');
+    assert.equal(artQueries, 1, 'opening video modal must not re-scan timeline articles');
 
     nav('/home');
     assert.equal(bgArts[0].classList.contains('xtb-media-skip'), false);
     assert.equal(bgArts[1].classList.contains('xtb-media-skip'), false);
     assert.equal(styleWrites, 0, 'closing video modal back to /home must not rewrite xtb-media-styles');
-    assert.equal(artQueries, 0, 'returning from video modal to /home must skip redundant decorate');
+    assert.equal(artQueries, 2, 'closing video modal back to /home must run 1 catch-up decorate');
 
     // 3. Navigate to /bob -> path changed, should decorate normally without rebuilding CSS
     const bobArt = makeArt();
@@ -899,6 +867,382 @@ test('photo modal route change: does not flip background timeline xtb-media-skip
     assert.equal(bobArt.classList.contains('xtb-media-skip'), false, 'new timeline route /bob must be decorated');
     assert.equal(styleWrites, 0, 'normal route change must not rebuild CSS');
   } finally {
+    mod.destroy();
+  }
+});
+
+function splitTop(str, sep) {
+  const out = [];
+  let buf = '', depth = 0, quote = '';
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (quote) { buf += c; if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'") { quote = c; buf += c; continue; }
+    if (c === '(' || c === '[') { depth++; buf += c; continue; }
+    if (c === ')' || c === ']') { depth--; buf += c; continue; }
+    if (depth === 0 && (sep === ' ' ? /\s/.test(c) : c === sep)) {
+      if (buf.trim()) out.push(buf.trim());
+      buf = '';
+      continue;
+    }
+    buf += c;
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
+}
+
+function matchCompound(node, sel) {
+  let i = 0;
+  while (i < sel.length) {
+    const ch = sel[i];
+    if (ch === '#') {
+      const m = sel.slice(i + 1).match(/^[\w-]+/);
+      if (!m || node.getAttribute('id') !== m[0]) return false;
+      i += 1 + m[0].length;
+    } else if (ch === '.') {
+      const m = sel.slice(i + 1).match(/^[\w-]+/);
+      if (!m || !node.classList.contains(m[0])) return false;
+      i += 1 + m[0].length;
+    } else if (ch === '[') {
+      const end = sel.indexOf(']', i);
+      const body = sel.slice(i + 1, end);
+      const m = body.match(/^([\w-]+)(?:([*^]?)=['"]([^'"]*)['"])?$/);
+      if (!m) return false;
+      const val = node.getAttribute(m[1]);
+      if (val == null) return false;
+      if (m[2] === '' && val !== m[3]) return false;
+      if (m[2] === '*' && !val.includes(m[3])) return false;
+      if (m[2] === '^' && !val.startsWith(m[3])) return false;
+      i = end + 1;
+    } else if (sel.startsWith(':not(', i)) {
+      let d = 0, end = i + 4;
+      for (; end < sel.length; end++) {
+        if (sel[end] === '(') d++;
+        else if (sel[end] === ')') { d--; if (d === 0) break; }
+      }
+      if (matchSel(node, sel.slice(i + 5, end))) return false;
+      i = end + 1;
+    } else {
+      const m = sel.slice(i).match(/^[\w-]+/);
+      if (!m || node.tagName !== m[0].toUpperCase()) return false;
+      i += m[0].length;
+    }
+  }
+  return true;
+}
+
+function matchSel(node, selector) {
+  if (!node || node.nodeType !== 1) return false;
+  return splitTop(selector, ',').some((part) => {
+    const chain = splitTop(part, ' ');
+    if (!matchCompound(node, chain[chain.length - 1])) return false;
+    let cur = node.parentElement;
+    for (let idx = chain.length - 2; idx >= 0; idx--) {
+      while (cur && !matchCompound(cur, chain[idx])) cur = cur.parentElement;
+      if (!cur) return false;
+      cur = cur.parentElement;
+    }
+    return true;
+  });
+}
+
+function h(tag, attrs = {}, children = []) {
+  const map = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
+  const cls = new Set();
+  const node = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    parentElement: null,
+    children: [],
+    classList: {
+      add(...xs) { xs.forEach((c) => cls.add(c)); },
+      remove(...xs) { xs.forEach((c) => cls.delete(c)); },
+      toggle(c, force) { if (force) cls.add(c); else cls.delete(c); },
+      contains(c) { return cls.has(c); },
+      values() { return [...cls]; }
+    },
+    getAttribute(k) { return map.has(k) ? map.get(k) : null; },
+    matches(sel) { return matchSel(node, sel); },
+    closest(sel) {
+      for (let n = node; n; n = n.parentElement) if (matchSel(n, sel)) return n;
+      return null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (p) => {
+        for (const c of p.children) {
+          if (matchSel(c, sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(node);
+      return out;
+    },
+    querySelector(sel) { return node.querySelectorAll(sel)[0] || null; }
+  };
+  for (const c of children) { c.parentElement = node; node.children.push(c); }
+  return node;
+}
+
+test('decorate & markMedia: marks quoted video (spares SMX pill), portrait photo/video, carousel, cards, skips modal & tweet body, cleans up on disable/destroy', () => {
+  // 1. Quoted tweet video + SMX source badge sibling + tweet body with [lang] and [role="group"]
+  const qVideo = h('video');
+  const qVWrap = h('div', {}, [qVideo]);
+  const qVideoChild = h('div', {}, [qVWrap, h('div', { 'aria-label': 'Controls' })]);
+  const qSmxBadge = h('div', {}, [h('span', {}, [])]);
+  const qPlayer = h('div', { 'data-testid': 'videoPlayer' }, [qVideoChild, qSmxBadge]);
+  const qVar = h('div', { style: 'aspect-ratio: 0.5625;' }, [qPlayer]);
+  const qStretch1 = h('div', {}, [qVar]);
+  const qStretch2 = h('div', {}, [qStretch1]);
+  const qQuoteBox = h('div', { role: 'link' }, [h('div', { lang: 'en' }), qStretch2]);
+  const qBody = h('div', {}, [h('div', { lang: 'en' }), qQuoteBox, h('div', { role: 'group' })]);
+  const quotedArt = h('article', {}, [qBody]);
+
+  // 2. Portrait photo (aspect-ratio + outer padding-bottom + inner spacer that must NOT be marked)
+  const innerSpacer = h('div', { style: 'padding-bottom: 133%;' });
+  const photoImg = h('img', { src: 'https://pbs.twimg.com/media/a.jpg' });
+  const photoLink = h('a', { href: '/alice/status/1/photo/1' }, [
+    h('div', { 'data-testid': 'tweetPhoto' }, [innerSpacer, photoImg])
+  ]);
+  const photoPar = h('div', { style: 'aspect-ratio: 0.75;' }, [photoLink]);
+  const photoPw1 = h('div', {}, [photoPar]);
+  const photoOuterPb = h('div', { style: 'padding-bottom: 125%;' }, [photoPw1]);
+  const photoSt1 = h('div', {}, [photoOuterPb]);
+  const photoSt2 = h('div', {}, [photoSt1]);
+  const photoBody = h('div', {}, [h('div', { lang: 'zh' }), photoSt2]);
+  const photoArt = h('article', {}, [photoBody]);
+
+  // 3. Carousel (ScrollSnap-List + --x-carousel-bleed-limit)
+  const carSlide = h('div', { 'data-testid': 'ScrollSnap-List' }, [
+    h('div', { role: 'presentation' }, [h('a', { href: '/bob/status/2/photo/1' })])
+  ]);
+  const carMediaChild = h('div', {}, [carSlide]);
+  const carCtrlChild = h('div', {}, [h('button')]);
+  const carBleed = h('div', { style: '--x-carousel-bleed-limit: 12px;' }, [carMediaChild, carCtrlChild]);
+  const carParent = h('div', {}, [carBleed]);
+  const carPb = h('div', { style: 'padding-bottom: 56%;' }, [carParent]);
+  const carBody = h('div', {}, [h('div', { role: 'group' }), carPb]);
+  const carouselArt = h('article', {}, [carBody]);
+
+  // 4. Cards: large card link, small card link, emoji-only link, article link, --article-tone cover
+  const lgCardLink = h('a', { href: 'https://example.com/big' }, [
+    h('div', { 'data-testid': 'card.layoutLarge.media' }, [h('img', { src: 'https://pbs.twimg.com/card/lg.jpg' })])
+  ]);
+  const smCardLink = h('a', { href: 'https://example.com/sm' }, [
+    h('div', { 'data-testid': 'card.layoutSmall.media' }, [h('img', { src: 'https://pbs.twimg.com/card/sm.jpg' })])
+  ]);
+  const emojiCardLink = h('a', { href: 'https://example.com/em' }, [
+    h('img', { src: 'https://abs.twimg.com/emoji/v2/svg/1f525.svg' })
+  ]);
+  const cardWrap = h('div', { 'data-testid': 'card.wrapper' }, [lgCardLink, smCardLink, emojiCardLink]);
+  const articleLink = h('a', { href: '/alice/article/99' }, [h('img', { src: 'https://pbs.twimg.com/media/cov.jpg' })]);
+  const toneCover = h('div', {}, [h('img', { src: 'https://pbs.twimg.com/media/tone.jpg' })]);
+  const toneText = h('div', {}, [h('span')]);
+  const toneWrap = h('div', { style: '--article-tone: #111;' }, [toneCover, toneText]);
+  const cardArt = h('article', {}, [cardWrap, articleLink, toneWrap]);
+
+  // 5. Article inside a modal dialog inside <main>
+  const modalV = h('video');
+  const modalVWrap = h('div', {}, [modalV]);
+  const modalArt = h('article', {}, [modalVWrap]);
+  const modalDialog = h('div', { role: 'dialog', 'aria-modal': 'true' }, [modalArt]);
+
+  const mainEl = h('main', {}, [quotedArt, photoArt, carouselArt, cardArt, modalDialog]);
+  const root = h('div', {}, [mainEl]);
+
+  const backing = createMockStorage({
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, timeline: true, cards: true, height: 180 })
+  });
+  const st = createStorage(backing);
+  const { doc, win } = createMinimalDocEnv();
+  doc.querySelector = (sel) => root.querySelector(sel);
+  doc.querySelectorAll = (sel) => root.querySelectorAll(sel);
+
+  const mod = createShortMediaModule({ storage: st, router: { onChange: () => () => {} }, doc, win });
+  try {
+    mod.init();
+
+    // Quoted video assertions
+    assert.ok(qVideoChild.classList.contains('xtb-m-vw'), 'direct child div with <video> must get .xtb-m-vw');
+    assert.equal(qSmxBadge.classList.contains('xtb-m-vw'), false, 'SMX source badge sibling without <video> must NOT get .xtb-m-vw');
+    assert.ok(qVWrap.classList.contains('xtb-m-vwrap'), '<video> direct parent div must get .xtb-m-vwrap');
+    assert.ok(qVar.classList.contains('xtb-m-var'), 'video aspect-ratio container must get .xtb-m-var');
+    assert.ok(qStretch1.classList.contains('xtb-m-st'), '1st outer shell above .xtb-m-var must get .xtb-m-st');
+    assert.ok(qStretch2.classList.contains('xtb-m-st'), '2nd outer shell above .xtb-m-var must get .xtb-m-st');
+    assert.equal(qQuoteBox.classList.contains('xtb-m-st'), false, 'quote container with [lang] must NOT be marked');
+    assert.equal(qBody.classList.contains('xtb-m-st'), false, 'tweet body with [lang]/[role=group] must NOT be marked');
+
+    // Portrait photo assertions
+    assert.ok(photoPar.classList.contains('xtb-m-par'), 'photo aspect-ratio container must get .xtb-m-par');
+    assert.equal(photoPar.classList.contains('xtb-m-pw'), false, 'aspect-ratio container must NOT get .xtb-m-pw');
+    assert.ok(photoPw1.classList.contains('xtb-m-pw'), 'non-aspect-ratio photo ancestor must get .xtb-m-pw');
+    assert.ok(photoOuterPb.classList.contains('xtb-m-pb'), 'outer padding-bottom wrapper must get .xtb-m-pb');
+    assert.ok(photoSt1.classList.contains('xtb-m-st') && photoSt2.classList.contains('xtb-m-st'), 'outer shells above photo pb must get .xtb-m-st');
+    assert.equal(innerSpacer.classList.contains('xtb-m-pb'), false, 'inner photo spacer inside <a> must NEVER get .xtb-m-pb');
+    assert.equal(photoBody.classList.contains('xtb-m-pw'), false, 'tweet body with [lang] must NOT get .xtb-m-pw');
+    assert.equal(photoBody.classList.contains('xtb-m-st'), false, 'tweet body with [lang] must NOT get .xtb-m-st');
+
+    // Carousel assertions
+    assert.ok(carParent.classList.contains('xtb-m-cb'), 'carousel bleed parent must get .xtb-m-cb');
+    assert.ok(carPb.classList.contains('xtb-m-pb'), 'carousel outer padding-bottom must get .xtb-m-pb');
+    assert.ok(carMediaChild.classList.contains('xtb-m-cbh'), 'carousel bleed direct child with photo/video must get .xtb-m-cbh');
+    assert.equal(carCtrlChild.classList.contains('xtb-m-cbh'), false, 'carousel bleed control child without media must NOT get .xtb-m-cbh');
+    assert.equal(carBody.classList.contains('xtb-m-pb'), false, 'carousel tweet body with [role=group] must NOT be marked');
+
+    // Card assertions
+    assert.ok(lgCardLink.classList.contains('xtb-m-cl') && lgCardLink.classList.contains('xtb-m-cl-lg'), 'large card link gets .xtb-m-cl + .xtb-m-cl-lg');
+    assert.ok(smCardLink.classList.contains('xtb-m-cl'), 'small card link gets .xtb-m-cl');
+    assert.equal(smCardLink.classList.contains('xtb-m-cl-lg'), false, 'small card link must NOT get .xtb-m-cl-lg');
+    assert.equal(emojiCardLink.classList.contains('xtb-m-cl'), false, 'emoji-only card link must NOT be marked');
+    assert.ok(articleLink.classList.contains('xtb-m-cl'), 'article link with cover img gets .xtb-m-cl');
+    assert.ok(toneCover.classList.contains('xtb-m-at'), '--article-tone child div with img gets .xtb-m-at');
+    assert.equal(toneText.classList.contains('xtb-m-at'), false, '--article-tone child div without img must NOT get .xtb-m-at');
+
+    // Modal article assertion
+    assert.ok(modalArt.classList.contains('xtb-media-skip'), 'article inside modal dialog must be marked .xtb-media-skip');
+    assert.equal(modalVWrap.classList.contains('xtb-m-vwrap'), false, 'media inside modal article must NOT be marked');
+
+    // setEnabled(false) clears all .xtb-m-* and .xtb-media-skip
+    mod.setEnabled(false);
+    const leftAfterDisable = root.querySelectorAll('.xtb-m-vw, .xtb-m-vwrap, .xtb-m-var, .xtb-m-par, .xtb-m-pw, .xtb-m-st, .xtb-m-pb, .xtb-m-cb, .xtb-m-cbh, .xtb-m-cl, .xtb-m-cl-lg, .xtb-m-at, .xtb-media-skip');
+    assert.equal(leftAfterDisable.length, 0, 'setEnabled(false) must clean all .xtb-m-* and .xtb-media-skip classes');
+
+    // Re-enable then destroy() also cleans everything
+    mod.setEnabled(true);
+    assert.ok(qVWrap.classList.contains('xtb-m-vwrap'));
+    mod.destroy();
+    const leftAfterDestroy = root.querySelectorAll('.xtb-m-vw, .xtb-m-vwrap, .xtb-m-var, .xtb-m-par, .xtb-m-pw, .xtb-m-st, .xtb-m-pb, .xtb-m-cb, .xtb-m-cbh, .xtb-m-cl, .xtb-m-cl-lg, .xtb-m-at, .xtb-media-skip, .xtb-media-fs');
+    assert.equal(leftAfterDestroy.length, 0, 'destroy() must clean all .xtb-m-*, .xtb-media-skip and .xtb-media-fs classes');
+  } finally {
+    mod.destroy();
+  }
+});
+
+test('regression guards: document-start null rt, diff reconciliation on reuse/cards-off/skip, quote photo User-Name guard, carousel tweetPhoto parent, syncFs when disabled, MO removedNodes & emoji filter', () => {
+  const backing = createMockStorage({
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, timeline: true, cards: true, height: 180 })
+  });
+  const st = createStorage(backing);
+  const { doc, win, rootClasses, rootStyleProps } = createMinimalDocEnv();
+
+  // 1. initEarly when documentElement is still null -> init() later must still inject styles
+  const savedDocEl = doc.documentElement;
+  doc.documentElement = null;
+
+  // Build DOM for reconciliation + edge cases
+  const reuseVideo = h('video');
+  const reuseVWrap = h('div', {}, [reuseVideo]);
+  const reuseVw = h('div', {}, [reuseVWrap]);
+  const reusePlayer = h('div', { 'data-testid': 'videoPlayer' }, [reuseVw]);
+  const reuseBox = h('div', { style: 'aspect-ratio: 0.75;' }, [reusePlayer]);
+  const reuseSt1 = h('div', {}, [reuseBox]);
+  const reuseCardLink = h('a', { href: 'https://example.com/x' }, [h('img', { src: 'https://pbs.twimg.com/card/1.jpg' })]);
+  const reuseCard = h('div', { 'data-testid': 'card.wrapper' }, [reuseCardLink]);
+  const reuseArt = h('article', {}, [reuseSt1, reuseCard]);
+
+  // Textless image-only quote tweet: div[role="link"] with User-Name + photo (no [lang]/[role=group])
+  const qpLink = h('a', { href: '/u/status/5/photo/1' }, [h('img', { src: 'https://pbs.twimg.com/media/q.jpg' })]);
+  const qpInner = h('div', {}, [qpLink]);
+  const qpCard = h('div', { role: 'link' }, [h('div', { 'data-testid': 'User-Name' }), qpInner]);
+  const qpArt = h('article', {}, [qpCard]);
+
+  // Carousel bleed parent WITH data-testid="tweetPhoto" MUST get .xtb-m-cb,
+  // while ScrollSnap-List direct parent WITH data-testid="tweetPhoto" must NOT get .xtb-m-cb
+  const bleedInTp = h('div', { style: '--x-carousel-bleed-limit: 8px;' }, [h('div', {}, [h('video')])]);
+  const bleedTpParent = h('div', { 'data-testid': 'tweetPhoto' }, [bleedInTp]);
+  const ssInTp = h('div', { 'data-testid': 'ScrollSnap-List' }, []);
+  const ssTpParent = h('div', { 'data-testid': 'tweetPhoto' }, [ssInTp]);
+  const carEdgeArt = h('article', {}, [bleedTpParent, ssTpParent]);
+
+  const mainEl = h('main', {}, [reuseArt, qpArt, carEdgeArt]);
+  mainEl.isConnected = true;
+  const root = h('div', {}, [mainEl]);
+  doc.querySelector = (sel) => root.querySelector(sel);
+  doc.querySelectorAll = (sel) => root.querySelectorAll(sel);
+
+  // Capture MutationObserver callback
+  const origMO = globalThis.MutationObserver;
+  let moCb = null;
+  globalThis.MutationObserver = class FakeMO {
+    constructor(cb) { moCb = cb; }
+    observe() {}
+    disconnect() {}
+  };
+
+  const mod = createShortMediaModule({ storage: st, router: { onChange: () => () => {} }, doc, win });
+  try {
+    mod.initEarly();
+    assert.equal(doc.getElementById('xtb-media-styles'), null, 'initEarly with null rt skips style inject');
+
+    doc.documentElement = savedDocEl;
+    mod.init();
+    assert.ok((doc.getElementById('xtb-media-styles')?.textContent || '').length > 0, 'init() must call apply() after early null rt');
+    assert.ok(rootClasses.has('xtb-media-on'));
+    assert.equal(rootStyleProps.get('--xtb-media-h'), '180px');
+
+    // Initial marks on reuseArt, qpArt, carEdgeArt
+    assert.ok(reuseBox.classList.contains('xtb-m-var'));
+    assert.ok(reuseSt1.classList.contains('xtb-m-st'));
+    assert.ok(reuseCardLink.classList.contains('xtb-m-cl') && reuseCardLink.classList.contains('xtb-m-cl-lg'));
+
+    // Textless quote photo must NOT mark role="link" / User-Name container
+    assert.ok(qpInner.classList.contains('xtb-m-pw'));
+    assert.equal(qpCard.classList.contains('xtb-m-pw'), false, 'textless quote card with role="link"/User-Name must NOT get .xtb-m-pw');
+
+    // Carousel tweetPhoto parent semantics
+    assert.ok(bleedTpParent.classList.contains('xtb-m-cb'), '--x-carousel-bleed-limit parent must get .xtb-m-cb even if tweetPhoto');
+    assert.equal(ssTpParent.classList.contains('xtb-m-cb'), false, 'ScrollSnap-List parent with tweetPhoto must NOT get .xtb-m-cb');
+
+    // 2. Virtual list reuse: replace video with portrait photo inside reuseBox, trigger via MO removedNodes
+    const photoA = h('a', { href: '/u/status/9/photo/1' }, [h('img', { src: 'https://pbs.twimg.com/media/p.jpg' })]);
+    reuseBox.children = [photoA];
+    photoA.parentElement = reuseBox;
+    // Emoji-only mutation must NOT trigger decorate
+    const emojiImg = h('img', { src: 'https://abs.twimg.com/emoji/v2/svg/1f600.svg' });
+    moCb([{ addedNodes: [emojiImg], removedNodes: [] }]);
+    assert.ok(reuseBox.classList.contains('xtb-m-var'), 'emoji img mutation must not trigger decorate');
+
+    // Removing old video/xtb-m-vw triggers reconciliation: .xtb-m-var/.xtb-m-st removed, .xtb-m-par added
+    moCb([{ addedNodes: [], removedNodes: [reusePlayer] }]);
+    assert.equal(reuseBox.classList.contains('xtb-m-var'), false, 'stale .xtb-m-var must be removed on video->photo reuse');
+    assert.equal(reuseSt1.classList.contains('xtb-m-st'), false, 'stale .xtb-m-st must be removed when video replaced by aspect-ratio photo');
+    assert.ok(reuseBox.classList.contains('xtb-m-par'), 'reused aspect-ratio box must gain .xtb-m-par');
+
+    // 3. Toggle cards off via pane -> stale .xtb-m-cl / .xtb-m-cl-lg removed by reconciliation
+    const paneBody = doc.createElement('div');
+    mod.buildPane(paneBody);
+    const switches = walkTree(paneBody, (n) => n.getAttribute('role') === 'switch');
+    // switches order: noAutoplay, hoverPreview, timeline, comments, cards, !detailFull
+    const cardsSwitch = switches[4];
+    cardsSwitch.checked = false;
+    cardsSwitch.dispatch('change');
+    assert.equal(reuseCardLink.classList.contains('xtb-m-cl'), false, 'disabling cards must remove stale .xtb-m-cl');
+    assert.equal(reuseCardLink.classList.contains('xtb-m-cl-lg'), false, 'disabling cards must remove stale .xtb-m-cl-lg');
+
+    // 4. Switching timeline off marks articles as skip AND cleans their .xtb-m-* marks
+    const timelineSwitch = switches[2];
+    timelineSwitch.checked = false;
+    timelineSwitch.dispatch('change');
+    assert.ok(reuseArt.classList.contains('xtb-media-skip'));
+    assert.equal(reuseBox.classList.contains('xtb-m-par'), false, 'skipped article must clear internal .xtb-m-* marks');
+    assert.equal(qpInner.classList.contains('xtb-m-pw'), false, 'skipped quote article must clear internal .xtb-m-* marks');
+
+    // 5. Fullscreen tag cleaned on setEnabled(false), and syncFs is no-op when disabled
+    timelineSwitch.checked = true;
+    timelineSwitch.dispatch('change');
+    doc.fullscreenElement = { contains: () => false, closest: () => reuseArt, querySelectorAll: () => [] };
+    doc.dispatch('fullscreenchange');
+    assert.ok(reuseArt.classList.contains('xtb-media-fs'));
+
+    mod.setEnabled(false);
+    assert.equal(reuseArt.classList.contains('xtb-media-fs'), false, 'setEnabled(false) must clean .xtb-media-fs');
+    assert.equal(root.querySelectorAll('.xtb-m-par, .xtb-m-pw, .xtb-m-cb, .xtb-media-skip, .xtb-media-fs').length, 0);
+
+    // Firing fullscreenchange while disabled must NOT re-add .xtb-media-fs
+    doc.dispatch('fullscreenchange');
+    assert.equal(reuseArt.classList.contains('xtb-media-fs'), false, 'syncFs must be no-op when module disabled');
+  } finally {
+    globalThis.MutationObserver = origMO;
     mod.destroy();
   }
 });
