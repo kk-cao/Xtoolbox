@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-A standalone, modular Userscript productivity toolkit for X (Twitter) (`v1.3.0`). Natively integrated into the X left navigation bar (no intrusive floating orb), press `Alt+X` to open the centered frosted-glass Control Center. Automatically adapts to X's Black, Dim, and Light themes, follows the page language by default, and lets you manually switch between **中文 / EN** right from the Control Center header.
+A standalone, modular Userscript productivity toolkit for X (Twitter) (`v1.3.1`). Natively integrated into the X left navigation bar (no intrusive floating orb), press `Alt+X` to open the centered frosted-glass Control Center. Automatically adapts to X's Black, Dim, and Light themes, follows the page language by default, and lets you manually switch between **中文 / EN** right from the Control Center header.
 
 ## Screenshots
 

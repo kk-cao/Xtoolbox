@@ -240,6 +240,19 @@ test('buildShortMediaCss: zero :has(), uses xtb-m-* classes, preserves portrait 
     { height: 420, fitMode: false, cards: false }
   ];
 
+  const NF = ':not(:fullscreen):not(:fullscreen *):not(:-webkit-full-screen):not(:-webkit-full-screen *)';
+  const FS_EXEMPT_TARGETS = [
+    'video',
+    "[data-testid='videoPlayer']",
+    "[data-testid='videoComponent']",
+    '.xtb-m-vw',
+    '.xtb-m-vwrap',
+    '.xtb-m-var',
+    '.xtb-m-st',
+    '.xtb-m-pb',
+    "[data-testid='tweetPhoto']"
+  ];
+
   for (const state of variants) {
     const css = buildShortMediaCss(state);
     assertBalancedCssBraces(css);
@@ -250,6 +263,14 @@ test('buildShortMediaCss: zero :has(), uses xtb-m-* classes, preserves portrait 
     assert.ok(!css.includes('xtb-media-fs-active'), 'must not toggle html.xtb-media-fs-active global reflow class');
     assert.ok(!css.includes('xsm-'), 'legacy xsm-* prefix must be fully removed');
     assert.ok(!css.includes('--xsm-h'), 'legacy --xsm-h variable must be fully removed');
+
+    // Native fullscreen zero-:has() instant exemption on video & wrapping containers
+    for (const sel of FS_EXEMPT_TARGETS) {
+      assert.ok(
+        css.includes(`${sel}:not(:fullscreen):not(:fullscreen *)`),
+        `selector ${sel} must carry native :not(:fullscreen):not(:fullscreen *) exemption`
+      );
+    }
 
     // Must NOT override native fullscreen/modal video layout with !important rules
     assert.ok(!css.includes(':fullscreen video'), 'must not override native :fullscreen video layout');
@@ -268,16 +289,16 @@ test('buildShortMediaCss: zero :has(), uses xtb-m-* classes, preserves portrait 
     assert.ok(photoAspectBlock[0].includes('overflow: hidden !important;'));
 
     // Video aspect-ratio (.xtb-m-var) must stretch full width and unset aspect-ratio
-    const videoAspectBlock = css.match(/\.xtb-m-var \{[\s\S]*?\}/);
+    const videoAspectBlock = css.match(/\.xtb-m-var:not\(:fullscreen\)[^{]*\{[\s\S]*?\}/);
     assert.ok(videoAspectBlock, '.xtb-m-var block must exist');
     assert.ok(videoAspectBlock[0].includes('align-self: stretch !important;'), '.xtb-m-var must stretch flex-start width');
     assert.ok(videoAspectBlock[0].includes('width: 100% !important;'), '.xtb-m-var must take full width');
     assert.ok(videoAspectBlock[0].includes('aspect-ratio: unset !important;'), '.xtb-m-var must unset aspect-ratio');
 
     // Flex-start stretch shell (.xtb-m-st) & outer padding-bottom (.xtb-m-pb)
-    const stretchBlock = css.match(/\.xtb-m-st \{[\s\S]*?\}/);
+    const stretchBlock = css.match(/\.xtb-m-st:not\(:fullscreen\)[^{]*\{[\s\S]*?\}/);
     assert.ok(stretchBlock && stretchBlock[0].includes('align-self: stretch !important;') && stretchBlock[0].includes('width: 100% !important;'));
-    const pbBlock = css.match(/\.xtb-m-pb \{[\s\S]*?\}/);
+    const pbBlock = css.match(/\.xtb-m-pb:not\(:fullscreen\)[^{]*\{[\s\S]*?\}/);
     assert.ok(pbBlock && pbBlock[0].includes('padding-bottom: 0 !important;') && pbBlock[0].includes('align-self: stretch !important;'));
 
     // Must NOT zero inner photo spacer padding-bottom
@@ -320,7 +341,7 @@ test('buildShortMediaCss: zero :has(), uses xtb-m-* classes, preserves portrait 
   // tweetPhoto img must exclude [data-testid='videoPlayer'] *, and CSS must keep strictly 0 :has(
   for (const css of [fullCss, coverCss, buildShortMediaCss({ height: 180, fitMode: true, cards: false })]) {
     assert.ok(!css.includes(':has('), 'CSS must keep strictly 0 :has(');
-    assert.ok(css.includes(`.xtb-m-vwrap ${IMG_SEL}`), '.xtb-m-vwrap img rule must exclude /emoji/ and /profile_images/');
+    assert.ok(css.includes(`.xtb-m-vwrap${NF} ${IMG_SEL}`), '.xtb-m-vwrap img rule must carry fullscreen exemption and exclude /emoji/ and /profile_images/');
     const selectors = css
       .split('}')
       .map((rule) => rule.split('{')[0])
@@ -1268,6 +1289,75 @@ test('regression guards: document-start null rt, diff reconciliation on reuse/ca
     assert.equal(reuseArt.classList.contains('xtb-media-fs'), false, 'syncFs must be no-op when module disabled');
   } finally {
     globalThis.MutationObserver = origMO;
+    mod.destroy();
+  }
+});
+
+test('fullscreen race regression: decorate preserves .xtb-media-fs and skips re-marking fullscreen article, listens in capture phase, tick syncs fs', () => {
+  const backing = createMockStorage({
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, timeline: true, cards: true, height: 180 })
+  });
+  const st = createStorage(backing);
+  const { doc, win } = createMinimalDocEnv();
+
+  const fsCaptureFlags = new Map();
+  const origAdd = doc.addEventListener;
+  doc.addEventListener = (type, fn, opts) => {
+    if (type === 'fullscreenchange' || type === 'webkitfullscreenchange') {
+      fsCaptureFlags.set(type, Boolean(opts === true || opts?.capture));
+    }
+    return origAdd.call(doc, type, fn, opts);
+  };
+
+  // Fullscreen article with video hierarchy (initially unmarked)
+  const fsVideo = h('video');
+  const fsVWrap = h('div', {}, [fsVideo]);
+  const fsVw = h('div', {}, [fsVWrap]);
+  const fsPlayer = h('div', { 'data-testid': 'videoPlayer' }, [fsVw]);
+  const fsVar = h('div', { style: 'aspect-ratio: 0.5625;' }, [fsPlayer]);
+  const fsArt = h('article', {}, [fsVar]);
+
+  // Normal sibling article in timeline
+  const otherVideo = h('video');
+  const otherVWrap = h('div', {}, [otherVideo]);
+  const otherVw = h('div', {}, [otherVWrap]);
+  const otherPlayer = h('div', { 'data-testid': 'videoPlayer' }, [otherVw]);
+  const otherVar = h('div', { style: 'aspect-ratio: 0.5625;' }, [otherPlayer]);
+  const otherArt = h('article', {}, [otherVar]);
+
+  const mainEl = h('main', {}, [fsArt, otherArt]);
+  mainEl.isConnected = true;
+  const root = h('div', {}, [mainEl]);
+  doc.querySelector = (sel) => root.querySelector(sel);
+  doc.querySelectorAll = (sel) => root.querySelectorAll(sel);
+
+  // Fullscreen element already active before decorate runs (simulating race where fullscreenchange hasn't fired yet)
+  doc.fullscreenElement = fsPlayer;
+
+  const mod = createShortMediaModule({ storage: st, router: { onChange: () => () => {} }, doc, win });
+  try {
+    mod.init();
+
+    // Capture phase listeners registered for both fullscreenchange events
+    assert.equal(fsCaptureFlags.get('fullscreenchange'), true, 'fullscreenchange must use capture phase');
+    assert.equal(fsCaptureFlags.get('webkitfullscreenchange'), true, 'webkitfullscreenchange must use capture phase');
+
+    // Fullscreen article gets .xtb-media-fs preserved and is NOT re-marked with .xtb-m-*
+    assert.ok(fsArt.classList.contains('xtb-media-fs'), 'decorate() must preserve .xtb-media-fs when doc.fullscreenElement is active');
+    assert.equal(fsVw.classList.contains('xtb-m-vw'), false, 'fullscreen article must not get .xtb-m-vw during decorate()');
+    assert.equal(fsVWrap.classList.contains('xtb-m-vwrap'), false, 'fullscreen article must not get .xtb-m-vwrap during decorate()');
+    assert.equal(fsVar.classList.contains('xtb-m-var'), false, 'fullscreen article must not get .xtb-m-var during decorate()');
+
+    // Sibling timeline article is still marked normally
+    assert.ok(otherVw.classList.contains('xtb-m-vw'), 'non-fullscreen article must still be marked');
+    assert.ok(otherVWrap.classList.contains('xtb-m-vwrap'), 'non-fullscreen article must still be marked');
+    assert.ok(otherVar.classList.contains('xtb-m-var'), 'non-fullscreen article must still be marked');
+
+    // tick() restores .xtb-media-fs if dropped while fullscreenElement is active
+    fsArt.classList.remove('xtb-media-fs');
+    mod.tick();
+    assert.ok(fsArt.classList.contains('xtb-media-fs'), 'tick() must call syncFs() fallback when fsEl() is active');
+  } finally {
     mod.destroy();
   }
 });

@@ -42,6 +42,8 @@ export function buildShortMediaCss(state = BAKED) {
   const fit = fitMode ? 'contain' : 'cover', H = `var(${H_VAR})`, fitH = `height: ${fitMode ? 'auto' : H}`;
   const ON = 'html.xtb-media-on', S = (k) => `[style*='${k}']`, AR = `div${S('aspect-ratio')}`;
   const ART = `${ON} ${MAIN_ART}:not(.${C_SKIP}):not(.${C_FS}):not(#layers *):not([role="dialog"] *)`;
+  const NF = ':not(:fullscreen):not(:fullscreen *):not(:-webkit-full-screen):not(:-webkit-full-screen *)';
+  const nf = (s) => `${s}${NF}`;
   const [MH, EH, OH, W1, H1, PB0, AR0, OC, OF, AS, FC, MW] = [
     `max-height: ${H}`, `height: ${H}`, 'overflow: hidden', 'width: 100%', 'height: 100%',
     'padding-bottom: 0', 'aspect-ratio: unset', 'object-position: center', `object-fit: ${fit}`,
@@ -53,19 +55,19 @@ export function buildShortMediaCss(state = BAKED) {
     `${(Array.isArray(s) ? s : [s]).map((x) => `${pre} ${x}`).join(sep)} { ${d.map((v) => `${v} !important;`).join(' ')} }`
   );
 
-  // 零 :has() 样式：结构标记由 markMedia() 维护，弹窗/全屏由 C_SKIP/C_FS 排除
+  // 零 :has() 样式：结构标记由 markMedia() 维护，弹窗/全屏由 C_SKIP/C_FS 及原生 :fullscreen 排除
   const blocks = [
     `:root { ${H_VAR}: ${h}px; }`,
     ...r(ART, [
-      [[VP, VC, '.xtb-m-vw'], VB],
-      ['.xtb-m-vwrap', [...VB, OH]],
-      [`.xtb-m-vwrap ${IMG}`, [...H_WH, OF, OC]],
-      ['video', [...H_WH, FC, OC]],
-      ['.xtb-m-var', [AS, W1, ...HM, PB0, AR0]],
+      [[VP, VC, '.xtb-m-vw'].map(nf), VB],
+      [nf('.xtb-m-vwrap'), [...VB, OH]],
+      [`${nf('.xtb-m-vwrap')} ${IMG}`, [...H_WH, OF, OC]],
+      [nf('video'), [...H_WH, FC, OC]],
+      [nf('.xtb-m-var'), [AS, W1, ...HM, PB0, AR0]],
       ['.xtb-m-par', [...HM, MW, OH]],
-      [['.xtb-m-pw', PH, TP], MO],
-      ['.xtb-m-st', [AS, W1]],
-      ['.xtb-m-pb', [PB0, AS, W1, ...HM, OH]],
+      [['.xtb-m-pw', PH, TP].map(nf), MO],
+      [nf('.xtb-m-st'), [AS, W1]],
+      [nf('.xtb-m-pb'), [PB0, AS, W1, ...HM, OH]],
       [['.xtb-m-cb', CB, '.xtb-m-cbh', '.xtb-m-cbh > div'], [PB0, ...HM, 'overflow-y: hidden']],
       [[SS, `${SS} > [role='presentation']`, `${SS} ${TP}`], HM],
       [[`${TP} ${IMG}:not(${VP} *)`, `${PH} ${IMG}`], [OF, OC, MH, W1, fitH]],
@@ -210,6 +212,7 @@ export function createShortMediaModule(deps = {}) {
   const qAll = (s) => doc?.querySelectorAll(s) || [];
   const save = () => store.setJson(KEY, st);
   const fsEl = () => doc?.fullscreenElement || doc?.webkitFullscreenElement || null;
+  const fsArtOf = (fs) => fs?.closest?.('article:not(article article)') || fs?.closest?.('article') || null;
   const inFs = (n) => { const f = fsEl(); return Boolean(f && (f === n || f.contains?.(n))); };
   const setHVar = (h) => rt()?.style.setProperty(H_VAR, `${clampH(h)}px`);
   const path = () => { try { return win?.location?.pathname || pw?.location?.pathname || ''; } catch { return ''; } };
@@ -254,7 +257,7 @@ export function createShortMediaModule(deps = {}) {
     if (!st.enabled || !rt()) return;
     const fs = fsEl();
     if (fs) {
-      (fs.closest?.('article:not(article article)') || fs.closest?.('article'))?.classList.add(C_FS);
+      fsArtOf(fs)?.classList.add(C_FS);
       allowTree(fs);
     } else for (const n of qAll(`.${C_FS}`)) n.classList.remove(C_FS);
   }
@@ -272,10 +275,13 @@ export function createShortMediaModule(deps = {}) {
     const p = path();
     if (isMediaModalPath(p)) return;
     lastPath = p;
+    const fsArt = fsArtOf(fsEl());
+    if (fsArt) fsArt.classList.add(C_FS);
     const arts = qAll(MAIN_ART), id = p.match(/\/status\/(\d+)/)?.[1] || null;
     for (let i = 0; i < arts.length; i++) {
       const a = arts[i];
       if (a.closest?.(MODAL_SEL)) { a.classList.add(C_SKIP); clearMarksIn(a); continue; }
+      if (a === fsArt) continue;
       const skip = !id ? !st.timeline : (isMainArt(a, id, i) ? st.detailFull : !st.comments);
       a.classList.toggle(C_SKIP, skip);
       skip ? clearMarksIn(a) : markMedia(a, st.cards);
@@ -402,7 +408,7 @@ export function createShortMediaModule(deps = {}) {
     apply();
     const onAct = (e) => st.enabled && st.noAutoplay && allowTree(findVideoHost(e?.target));
     for (const a of [
-      ['click', onAct, true], ['pointerdown', onAct, true], ['fullscreenchange', syncFs], ['webkitfullscreenchange', syncFs],
+      ['click', onAct, true], ['pointerdown', onAct, true], ['fullscreenchange', syncFs, true], ['webkitfullscreenchange', syncFs, true],
       ['pointerover', onOver, true], ['pointerout', onOut, true], ['pointerdown', hidePrev, true]
     ]) scope.on(doc, ...a);
     scope.on(win, 'scroll', hidePrev, { capture: true, passive: true });
@@ -493,7 +499,7 @@ export function createShortMediaModule(deps = {}) {
     icon: 'media',
     isEnabled: () => !!st.enabled,
     setEnabled, initEarly, init, buildPane, destroy,
-    tick: () => { if (!st.enabled) stopObs(); else if (!oMain?.isConnected) connectObs(); },
+    tick: () => { if (!st.enabled) { stopObs(); return; } if (!oMain?.isConnected) connectObs(); if (fsEl()) syncFs(); },
     onMenuToggle: (open) => { if (open) hidePrev(); }
   };
 }
