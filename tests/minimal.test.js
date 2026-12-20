@@ -307,7 +307,7 @@ test('buildMinimalCss: xtb-* namespace, responsive @media guards, safe selectors
   assert.ok(defaultCss.includes('.xtb-sb-box:focus-within'));
   assert.ok(defaultCss.includes('.xtb-sb-box.xtb-sb-filled'));
   assert.ok(defaultCss.includes('html.xtb-modal-mask .xtb-sb-box'));
-  assert.ok(defaultCss.includes('html.xtb-modal-mask:not(.xtb-chat-page) .xtb-lstk,html.xtb-modal-mask:not(.xtb-chat-page) header[role="banner"] > div > div{z-index:auto !important;pointer-events:none !important;}'));
+  assert.ok(defaultCss.includes('html.xtb-modal-mask:not(.xtb-chat-page) .xtb-lstk,html.xtb-modal-mask:not(.xtb-chat-page) header[role="banner"] > div > div{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;z-index:auto !important;}'));
   assert.ok(defaultCss.includes('[data-testid^="typeahead"]'));
   assert.ok(defaultCss.includes('html:not(.xtb-userlist-page):not(.xtb-search-page)'));
 
@@ -748,7 +748,7 @@ test('createMinimalModule: media modal route switches (/photo/1 -> /photo/2) ski
       body: {},
       getElementById(id) { return styleNodes.get(id) || null; },
       createElement(tag) { return { tagName: tag.toUpperCase(), id: '', textContent: '', parentNode: null }; },
-      querySelector(sel) { return hasPhotoModal && sel.includes('[aria-modal="true"]') ? {} : null; },
+      querySelector(sel) { return hasPhotoModal && sel.includes('twimg.com') ? {} : null; },
       querySelectorAll(sel) {
         if (sel === 'article:not(article article)' || sel === 'nav a, header[role="banner"] a') fullScans += 1;
         return [];

@@ -122,7 +122,8 @@ const NT_BTN = DT('SideNav_NewTweet_Button'), NT = `${HR} ${NT_BTN}`, SC = `${NC
 const AC = `${HB} ${DT('SideNav_AccountSwitcher_Button')}`, LS = `${NC} .xtb-lstk`, LSN = `${LS} nav`;
 const F = 'form[role="search"]', LB = '[role="listbox"]', TA = '[data-testid^="typeahead"]';
 const KS = `${F},${LB},${TA}`, VW40 = 'calc(100vw - 40px)';
-const MODAL_MASK_SEL = `${DLG}[aria-modal="true"]:not(.xtb-modal), .xtb-overlay.is-open, ${DLG}:not(.xtb-modal) ${SET_LINK}`;
+const MODAL_MASK_SEL = `${DLG}[aria-modal="true"]:not(.xtb-modal), ${DLG}:not(.xtb-modal) ${DT('app-bar-close')}, .xtb-overlay.is-open, ${DLG}:not(.xtb-modal) ${SET_LINK}`;
+const MEDIA_DLG_SEL = `${DLG}:not(.xtb-modal) ${DT('app-bar-back')}, ${DLG}:not(.xtb-modal) img[src*="twimg.com"], ${DLG}:not(.xtb-modal) div[style*="background-image"][style*="twimg.com"], ${DLG}:not(.xtb-modal) video`;
 const JC = 'justify-content:center', AI = 'align-items:center', DF = 'display:flex';
 const CTR = `${AI};${JC}`, FCOL = `${DF};flex-direction:column;${AI}`;
 const Z0 = 'margin:0;padding:0', MAUTO = 'flex:0 1 auto;margin:0 auto', MWN = 'max-width:none', W100 = 'width:100%;max-width:100%', R50 = 'border-radius:50%';
@@ -151,7 +152,7 @@ export function buildMinimalCss(settings) {
   if (s.iconOnlyNav) {
     css.push(media('(min-width: 700px)', [
       R([LS, `${HBD} > div`], `position:fixed;left:16px;right:auto;top:0;bottom:0;${wBox('72px')};height:100vh;z-index:${NAV_Z};overflow-y: auto;scrollbar-width: none`),
-      R([`${NCM} .xtb-lstk`, `${NCM} ${HR} > div > div`], 'z-index:auto;pointer-events:none'),
+      R([`${NCM} .xtb-lstk`, `${NCM} ${HR} > div > div`], 'opacity:0;visibility:hidden;pointer-events:none;z-index:auto'),
       R(LS, FCOL),
       hide(`${LS}::-webkit-scrollbar`, `${HBD} > div::-webkit-scrollbar`),
       R([`${NC} .xtb-lcol`, HB], `${wBox('0')};flex:0 0 0;overflow:visible`),
@@ -550,7 +551,7 @@ export function createMinimalModule() {
     const hasModalMask = hasBody && Boolean(doc.querySelector(MODAL_MASK_SEL));
     // 媒体弹窗路由仅同步遮罩态，绝不覆写背景页路由类与右栏筛选器
     if (isMediaModalPath(win.location.pathname)) {
-      root.classList.toggle('xtb-modal-mask', hasModalMask);
+      root.classList.toggle('xtb-modal-mask', hasModalMask || (hasBody && Boolean(doc.querySelector(MEDIA_DLG_SEL))));
       return;
     }
 
