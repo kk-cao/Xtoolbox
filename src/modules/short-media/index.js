@@ -14,7 +14,7 @@ const TONE = "div[style*='--article-tone']", MAIN_ART = 'main article:not(articl
 const IMG = "img:not([src*='/emoji/']):not([src*='/profile_images/'])", CB = "div[style*='--x-carousel-bleed-limit']", CWA = `${CW} a[href^='http']`;
 const MODALS = ['#layers', '[role="dialog"]', '[aria-modal="true"]'];
 const VIDEO_SEL = `${VP}, ${VC}`, MODAL_SEL = MODALS.join(', '), COVER_SEL = `${CL}, ${AC1}, ${AC2}, ${TONE}`;
-const MEDIA_NODE = `article, video, ${IMG}, ${PH}, ${TP}, ${CW}, ${AC1}, ${AC2}, ${TONE}, ${SS}`;
+const MEDIA_NODE = `article, video, ${VIDEO_SEL}, ${IMG}, ${PH}, ${TP}, ${CW}, ${AC1}, ${AC2}, ${TONE}, ${SS}`;
 const M_CLS = [
   'xtb-m-vw', 'xtb-m-vwrap', 'xtb-m-var', 'xtb-m-par', 'xtb-m-pw', 'xtb-m-st',
   'xtb-m-pb', 'xtb-m-cb', 'xtb-m-cbh', 'xtb-m-cl', 'xtb-m-cl-lg', 'xtb-m-at'
@@ -123,7 +123,12 @@ const hitNode = (list, sel) => [...(list || [])].some((n) => n?.nodeType === 1 &
 const hasMedia = (recs) => recs.some((r) => hitNode(r.addedNodes, MEDIA_NODE) || hitNode(r.removedNodes, MEDIA_DEL));
 
 const isDiv = (n) => n?.tagName === 'DIV';
-const okG = (n, noArt) => !n.querySelector?.(noArt ? "[role='group'], [lang], article" : "[role='group'], [lang]");
+const okG = (n, noArt, skipIn) => {
+  const sel = noArt ? "[role='group'], [lang], article" : "[role='group'], [lang]";
+  if (!skipIn) return !n.querySelector?.(sel);
+  for (const m of n.querySelectorAll?.(sel) || []) if (!m.closest?.(skipIn)) return false;
+  return true;
+};
 const hasStyle = (n, k) => {
   const raw = n?.getAttribute?.('style');
   return (typeof raw === 'string' && raw.includes(k)) || Boolean(n?.style?.getPropertyValue?.(k));
@@ -136,20 +141,27 @@ function markMedia(art, cards) {
     if (!s) { s = new Set(); next.set(n, s); }
     s.add(cls);
   };
-  // 1. 视频：顺路标记含 <video> 的直接子层，避免拉变形来源徽章/控制栏
-  for (const v of qa('video')) {
-    const p = v.parentElement;
-    if (p && p !== art && isDiv(p)) add(p, 'xtb-m-vwrap');
-    let stLeft = 0, g3 = true;
-    for (let n = p; n && n !== art; n = n.parentElement) {
-      if (isDiv(n) && n.parentElement?.matches?.(VIDEO_SEL)) add(n, 'xtb-m-vw');
-      if (!g3) { if (n.matches?.(VIDEO_SEL)) break; continue; }
-      if (!okG(n, true)) { g3 = false; continue; }
+  // 1. 视频：兼容未挂载 <video> 的封面播放器，并忽略播放器内部控件/署名的 [role=group]/[lang]
+  const walkVideoShell = (start) => {
+    let stLeft = 0;
+    for (let n = start; n && n !== art; n = n.parentElement) {
+      if (!okG(n, true, VIDEO_SEL)) break;
       if (!isDiv(n)) { stLeft = 0; continue; }
       if (stLeft > 0) { add(n, 'xtb-m-st'); stLeft--; }
       if (hasStyle(n, 'aspect-ratio')) { add(n, 'xtb-m-var'); stLeft = 2; }
       if (hasStyle(n, 'padding-bottom')) { add(n, 'xtb-m-pb'); stLeft = 2; }
     }
+  };
+  for (const v of qa('video')) {
+    const p = v.parentElement;
+    if (p && p !== art && isDiv(p)) add(p, 'xtb-m-vwrap');
+    for (let n = p; n && n !== art; n = n.parentElement) {
+      if (isDiv(n) && n.parentElement?.matches?.(VIDEO_SEL)) { add(n, 'xtb-m-vw'); break; }
+    }
+    walkVideoShell(p);
+  }
+  for (const vh of qa(VIDEO_SEL)) {
+    if (!vh.querySelector?.('video')) walkVideoShell(vh);
   }
   // 2. 图片：从 <a> 父级向上打标，遇引用推文/作者栏提前停，绝不触碰 <a> 内部 spacer
   for (const a of qa(PH)) {

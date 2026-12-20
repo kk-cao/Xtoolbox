@@ -30,12 +30,12 @@ export const XTB_CSS = `:root{--xtb-g:rgb(22 24 28/.74);--xtb-s:#16181c;--xtb-tn
 .xtb-input,.xtb-select,.xtb-field__group{border:1px solid transparent;border-radius:8px;background:var(--xtb-f)}
 .xtb-mark{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 .xtb-mark__dot{transition:fill var(--xtb-2),stroke var(--xtb-2)}
-.xtb-mark--xtb-on .xtb-mark__dot,.xtb-nav[data-active="true"] .xtb-mark__dot{fill:var(--xtb-a);stroke:var(--xtb-a)}
+.xtb-mark--on .xtb-mark__dot,.xtb-nav[data-active="true"] .xtb-mark__dot{fill:var(--xtb-a);stroke:var(--xtb-a)}
 .xtb-nav{width:100%;padding:4px 0;color:var(--xtb-t);text-decoration:none;-webkit-tap-highlight-color:transparent;&:hover .xtb-nav__inner{background:var(--xtb-h)}&:active .xtb-nav__inner{background:var(--xtb-p)}&[aria-expanded="true"] .xtb-nav__label{font-weight:700}}
 .xtb-nav__inner{gap:20px;max-width:100%;padding:12px;transition:background-color var(--xtb-1)}
 .xtb-nav__icon{width:26.25px;height:26.25px}
 .xtb-nav__label{font-size:20px;font-weight:400;line-height:24px;white-space:nowrap;padding-right:16px}
-.xtb-nav--xtb-compact{justify-content:center;& .xtb-nav__label{display:none}}
+.xtb-nav--compact{justify-content:center;& .xtb-nav__label{display:none}}
 @media (max-width:1264px){.xtb-nav__label{display:none}.xtb-nav{justify-content:center}}
 .xtb-fab,.xtb-scrolltop{position:fixed;right:24px;bottom:24px;z-index:var(--xtb-z-float);color:var(--xtb-t);background:var(--xtb-g);box-shadow:var(--xtb-sf);transition:opacity var(--xtb-2),transform var(--xtb-2),background-color var(--xtb-1)}
 .xtb-fab{width:36px;height:36px;opacity:.55;&:hover,&:focus-visible{opacity:1}}

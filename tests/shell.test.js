@@ -1075,3 +1075,51 @@ test('控制中心顶栏 .xtb-lang 切换 EN / 中文：即时刷新全部 4 模
   shell.destroy();
   routeBus.destroy();
 });
+
+test('createShell 兼容 X 新版无 header[role="banner"] 与无 role="navigation" 的左侧栏 <nav>，且不误挂进 main/dialog', () => {
+  const env = createFakeDom();
+  const store = createStorage(createMockStorage());
+  const histEnv = createMockHistoryEnv('https://x.com/home');
+  const routeBus = createRouter(histEnv.pageWindow, histEnv.win);
+  routeBus.start();
+
+  // main 与 dialog 内的 <nav> 必须被忽略
+  const mainEl = env.doc.createElement('main');
+  const mainNav = env.doc.createElement('nav');
+  const mainHome = env.doc.createElement('a');
+  mainHome.setAttribute('href', '/home');
+  mainNav.appendChild(mainHome);
+  mainEl.appendChild(mainNav);
+  env.doc.body.appendChild(mainEl);
+
+  const dlg = env.doc.createElement('div');
+  dlg.setAttribute('role', 'dialog');
+  const dlgNav = env.doc.createElement('nav');
+  const dlgHome = env.doc.createElement('a');
+  dlgHome.setAttribute('href', '/home');
+  dlgNav.appendChild(dlgHome);
+  dlg.appendChild(dlgNav);
+  env.doc.body.appendChild(dlg);
+
+  const shell = createShell([], { doc: env.doc, win: env.win, storage: store, router: routeBus });
+  shell.mount();
+  assert.ok(env.doc.querySelector('.xtb-fab'), '仅有 main/dialog 内 nav 时应退回右下角浮钮');
+  assert.equal(mainNav.querySelector('.xtb-nav'), null);
+  assert.equal(dlgNav.querySelector('.xtb-nav'), null);
+
+  // 出现新版独立左侧栏 <nav>（无 header[role=banner]、无 role=navigation、无 AppTabBar_Profile_Link）
+  const leftWrap = env.doc.createElement('div');
+  const leftNav = env.doc.createElement('nav');
+  const homeLink = env.doc.createElement('a');
+  homeLink.setAttribute('href', '/home');
+  leftNav.appendChild(homeLink);
+  leftWrap.appendChild(leftNav);
+  env.doc.body.appendChild(leftWrap);
+
+  shell.tick();
+  assert.ok(leftNav.querySelector('.xtb-nav'), '新版左侧栏 <nav> 应挂载 .xtb-nav');
+  assert.equal(env.doc.querySelector('.xtb-fab'), null, '挂载侧栏后应移除右下角浮钮');
+
+  shell.destroy();
+  routeBus.destroy();
+});

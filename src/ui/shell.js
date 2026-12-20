@@ -92,9 +92,17 @@ export function createShell(mods = [], deps = {}) {
     return theme;
   }
 
-  const findNav = () =>
-    doc?.querySelector('header[role="banner"] nav[role="navigation"]')
-    || doc?.querySelector(PROF)?.closest('nav[role="navigation"]') || null;
+  const findNav = () => {
+    const direct = doc?.querySelector('header[role="banner"] nav[role="navigation"]')
+      || doc?.querySelector(PROF)?.closest('nav');
+    if (direct) return direct;
+    // 兼容 X 新版无 header[role="banner"] / 无 role="navigation" 的左侧栏 <nav>
+    for (const nav of doc?.querySelectorAll?.('nav') || []) {
+      if (nav.closest?.('main,header,aside,[role="dialog"]')) continue;
+      if (nav.querySelector?.('a[href="/home"],a[href="/explore"],a[href="/notifications"]')) return nav;
+    }
+    return null;
+  };
 
   function isCompact(nav) {
     if (!nav) return false;

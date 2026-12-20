@@ -1361,3 +1361,53 @@ test('fullscreen race regression: decorate preserves .xtb-media-fs and skips re-
     mod.destroy();
   }
 });
+
+test('markMedia: marks outer padding-bottom/aspect-ratio shells for poster-only videoPlayer and players containing internal [role=group]/[lang]', () => {
+  // 1. Poster-only quoted videoPlayer (no <video> mounted yet) with internal attribution [lang] and [role=group]
+  const posterImg = h('img', { src: 'https://pbs.twimg.com/ext_tw_video_thumb/1.jpg' });
+  const internalSource = h('span', { lang: 'tr' });
+  const internalControls = h('div', { role: 'group' }, [h('button')]);
+  const posterPlayer = h('div', { 'data-testid': 'videoPlayer' }, [posterImg, internalSource, internalControls]);
+  const posterPb = h('div', { style: 'padding-bottom: 125%;' }, [posterPlayer]);
+  const posterSt1 = h('div', {}, [posterPb]);
+  const posterSt2 = h('div', {}, [posterSt1]);
+  const quoteBox = h('div', { role: 'link' }, [h('div', { lang: 'tr' }), posterSt2]);
+  const artBody = h('div', {}, [h('div', { lang: 'tr' }), quoteBox, h('div', { role: 'group' })]);
+  const posterArt = h('article', {}, [artBody]);
+
+  // 2. Mounted <video> whose videoPlayer also contains internal [role=group] and [lang]
+  const v = h('video');
+  const vWrap = h('div', {}, [v]);
+  const vChild = h('div', {}, [vWrap]);
+  const vPlayer = h('div', { 'data-testid': 'videoPlayer' }, [vChild, h('div', { role: 'group' }), h('span', { lang: 'en' })]);
+  const vVar = h('div', { style: 'aspect-ratio: 0.75;' }, [vPlayer]);
+  const vSt1 = h('div', {}, [vVar]);
+  const vBody = h('div', {}, [h('div', { lang: 'en' }), vSt1, h('div', { role: 'group' })]);
+  const mountedArt = h('article', {}, [vBody]);
+
+  const mainEl = h('main', {}, [posterArt, mountedArt]);
+  const root = h('div', {}, [mainEl]);
+  const backing = createMockStorage({
+    [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, timeline: true, height: 360 })
+  });
+  const st = createStorage(backing);
+  const { doc, win } = createMinimalDocEnv();
+  doc.querySelector = (sel) => root.querySelector(sel);
+  doc.querySelectorAll = (sel) => root.querySelectorAll(sel);
+
+  const mod = createShortMediaModule({ storage: st, router: { onChange: () => () => {} }, doc, win });
+  try {
+    mod.init();
+
+    assert.ok(posterPb.classList.contains('xtb-m-pb'), 'poster-only videoPlayer outer padding-bottom must get .xtb-m-pb');
+    assert.ok(posterSt1.classList.contains('xtb-m-st') && posterSt2.classList.contains('xtb-m-st'), 'outer shells above poster-only pb must get .xtb-m-st');
+    assert.equal(quoteBox.classList.contains('xtb-m-st'), false, 'quote container with external [lang] must NOT be marked');
+    assert.equal(artBody.classList.contains('xtb-m-st'), false, 'tweet body with external [role=group] must NOT be marked');
+
+    assert.ok(vVar.classList.contains('xtb-m-var'), 'mounted video with internal [role=group]/[lang] must still mark outer aspect-ratio');
+    assert.ok(vSt1.classList.contains('xtb-m-st'), 'outer shell above mounted video aspect-ratio must get .xtb-m-st');
+    assert.equal(vBody.classList.contains('xtb-m-st'), false, 'tweet body outside videoPlayer must NOT be marked');
+  } finally {
+    mod.destroy();
+  }
+});
