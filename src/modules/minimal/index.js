@@ -112,7 +112,7 @@ export function classifyRoute(pathname, search = '') {
 const SB_B = DT('sidebarColumn'), SB = `${SB_B}:not(#layers *)`, PC = DT('primaryColumn');
 const NAV_SC = `nav:not(main nav):not(${DLG} *):not(.${TAG_LIST} *)`;
 const HR = 'header[role="banner"]';
-const NC = 'html:not(.xtb-chat-page)', NCL = 'html[data-xtb-theme="light"]:not(.xtb-chat-page)';
+const NC = 'html:not(.xtb-chat-page)', NCM = 'html.xtb-modal-mask:not(.xtb-chat-page)', NCL = 'html[data-xtb-theme="light"]:not(.xtb-chat-page)';
 const NA = 'html:not(.xtb-app-page):not(.xtb-chat-page)', NAG = `${NA}:not(.xtb-grok-page)`;
 const NS = `${NA}:not(.xtb-search-page)`, NG = 'html:not(.xtb-grok-page)', SP = 'html.xtb-settings-page';
 const APP = 'html.xtb-app-page', G_MAIN = 'html.xtb-grok-page:not(.xtb-app-page) main';
@@ -151,6 +151,7 @@ export function buildMinimalCss(settings) {
   if (s.iconOnlyNav) {
     css.push(media('(min-width: 700px)', [
       R([LS, `${HBD} > div`], `position:fixed;left:16px;right:auto;top:0;bottom:0;${wBox('72px')};height:100vh;z-index:${NAV_Z};overflow-y: auto;scrollbar-width: none`),
+      R([`${NCM} .xtb-lstk`, `${NCM} ${HR} > div > div`], 'z-index:auto;pointer-events:none'),
       R(LS, FCOL),
       hide(`${LS}::-webkit-scrollbar`, `${HBD} > div::-webkit-scrollbar`),
       R([`${NC} .xtb-lcol`, HB], `${wBox('0')};flex:0 0 0;overflow:visible`),
@@ -772,8 +773,9 @@ export function createMinimalModule() {
     if (!bound) {
       bound = true;
       scope.add(router.onChange(() => {
-        if (!enabled || isMediaModalPath(getWin()?.location?.pathname)) return;
-        syncPageType(); runHides();
+        if (!enabled) return;
+        syncPageType();
+        if (!isMediaModalPath(getWin()?.location?.pathname)) runHides();
       }));
       scope.on(getWin(), 'resize', () => { if (enabled) resizeRaf.go(); }, { passive: true });
       scope.add(() => { bound = false; });

@@ -307,6 +307,7 @@ test('buildMinimalCss: xtb-* namespace, responsive @media guards, safe selectors
   assert.ok(defaultCss.includes('.xtb-sb-box:focus-within'));
   assert.ok(defaultCss.includes('.xtb-sb-box.xtb-sb-filled'));
   assert.ok(defaultCss.includes('html.xtb-modal-mask .xtb-sb-box'));
+  assert.ok(defaultCss.includes('html.xtb-modal-mask:not(.xtb-chat-page) .xtb-lstk,html.xtb-modal-mask:not(.xtb-chat-page) header[role="banner"] > div > div{z-index:auto !important;pointer-events:none !important;}'));
   assert.ok(defaultCss.includes('[data-testid^="typeahead"]'));
   assert.ok(defaultCss.includes('html:not(.xtb-userlist-page):not(.xtb-search-page)'));
 
@@ -330,6 +331,7 @@ test('buildMinimalCss: xtb-* namespace, responsive @media guards, safe selectors
   assert.ok(wideCss.includes('calc(100vw - 310px)'));
   assert.ok(wideCss.includes('.xtb-nav-main'));
   assert.ok(!wideCss.includes('.xtb-sb-box'));
+  assert.ok(!wideCss.includes('html.xtb-modal-mask:not(.xtb-chat-page)'));
   assert.ok(!wideCss.includes('a[href="/i/grok"]'));
   assert.ok(!wideCss.includes('a[href*="/analytics"]'));
   assert.ok(!wideCss.includes('.xtb-hide-views'));
@@ -738,6 +740,7 @@ test('createMinimalModule: media modal route switches (/photo/1 -> /photo/2) ski
       removeEventListener() {}
     };
 
+    let hasPhotoModal = false;
     globalThis.window = win;
     globalThis.document = {
       documentElement: root,
@@ -745,7 +748,7 @@ test('createMinimalModule: media modal route switches (/photo/1 -> /photo/2) ski
       body: {},
       getElementById(id) { return styleNodes.get(id) || null; },
       createElement(tag) { return { tagName: tag.toUpperCase(), id: '', textContent: '', parentNode: null }; },
-      querySelector() { return null; },
+      querySelector(sel) { return hasPhotoModal && sel.includes('[aria-modal="true"]') ? {} : null; },
       querySelectorAll(sel) {
         if (sel === 'article:not(article article)' || sel === 'nav a, header[role="banner"] a') fullScans += 1;
         return [];
@@ -760,20 +763,24 @@ test('createMinimalModule: media modal route switches (/photo/1 -> /photo/2) ski
 
     fullScans = 0;
 
-    // Entering /photo/1 and switching to /photo/2 must not rescan background page or drop xtb-search-page
+    // Entering /photo/1 and switching to /photo/2 must sync xtb-modal-mask without rescanning background page or dropping xtb-search-page
+    hasPhotoModal = true;
     win.location.pathname = '/u/status/12345/photo/1';
     win.location.search = '';
     routeCb();
+    assert.equal(root.classList.contains('xtb-modal-mask'), true, 'entering photo modal must immediately set xtb-modal-mask');
     win.location.pathname = '/u/status/12345/photo/2';
     routeCb();
 
     assert.equal(fullScans, 0, 'photo modal route switches must skip minimal full-page rescan');
     assert.equal(root.classList.contains('xtb-search-page'), true, 'background search-page class must be preserved while viewing photos');
 
-    // Leaving photo modal to /home resumes normal sync & clears xtb-search-page
+    // Leaving photo modal to /home resumes normal sync, clears xtb-modal-mask & xtb-search-page
+    hasPhotoModal = false;
     win.location.pathname = '/home';
     routeCb();
     assert.ok(fullScans > 0, 'leaving photo modal to /home must resume normal rescan');
+    assert.equal(root.classList.contains('xtb-modal-mask'), false);
     assert.equal(root.classList.contains('xtb-search-page'), false);
 
     mod.destroy();
