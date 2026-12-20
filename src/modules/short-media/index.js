@@ -123,10 +123,14 @@ const hitNode = (list, sel) => [...(list || [])].some((n) => n?.nodeType === 1 &
 const hasMedia = (recs) => recs.some((r) => hitNode(r.addedNodes, MEDIA_NODE) || hitNode(r.removedNodes, MEDIA_DEL));
 
 const isDiv = (n) => n?.tagName === 'DIV';
-const okG = (n, noArt, skipIn) => {
+const okG = (n, noArt, skipVideo) => {
   const sel = noArt ? "[role='group'], [lang], article" : "[role='group'], [lang]";
-  if (!skipIn) return !n.querySelector?.(sel);
-  for (const m of n.querySelectorAll?.(sel) || []) if (!m.closest?.(skipIn)) return false;
+  if (!skipVideo) return !n.querySelector?.(sel);
+  for (const m of n.querySelectorAll?.(sel) || []) {
+    if (m.closest?.(VIDEO_SEL)) continue;
+    if (m.getAttribute?.('role') === 'group' && m.querySelector?.('video')) continue;
+    return false;
+  }
   return true;
 };
 const hasStyle = (n, k) => {
@@ -145,7 +149,7 @@ function markMedia(art, cards) {
   const walkVideoShell = (start) => {
     let stLeft = 0;
     for (let n = start; n && n !== art; n = n.parentElement) {
-      if (!okG(n, true, VIDEO_SEL)) break;
+      if (!okG(n, true, true)) break;
       if (!isDiv(n)) { stLeft = 0; continue; }
       if (stLeft > 0) { add(n, 'xtb-m-st'); stLeft--; }
       if (hasStyle(n, 'aspect-ratio')) { add(n, 'xtb-m-var'); stLeft = 2; }

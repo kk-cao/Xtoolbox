@@ -1385,7 +1385,15 @@ test('markMedia: marks outer padding-bottom/aspect-ratio shells for poster-only 
   const vBody = h('div', {}, [h('div', { lang: 'en' }), vSt1, h('div', { role: 'group' })]);
   const mountedArt = h('article', {}, [vBody]);
 
-  const mainEl = h('main', {}, [posterArt, mountedArt]);
+  // 3. New XDS video card without data-testid="videoPlayer": inner role="group" + outer aspect-ratio border shell
+  const xdsVideo = h('video');
+  const xdsInner = h('div', {}, [xdsVideo]);
+  const xdsGroupVar = h('div', { role: 'group', style: 'aspect-ratio: 0.75;' }, [xdsInner]);
+  const xdsOuterVar = h('div', { style: 'aspect-ratio: 0.75; max-width: 382px;' }, [xdsGroupVar]);
+  const xdsBody = h('div', {}, [h('div', { lang: 'zh' }), xdsOuterVar, h('div', { role: 'group' })]);
+  const xdsArt = h('article', {}, [xdsBody]);
+
+  const mainEl = h('main', {}, [posterArt, mountedArt, xdsArt]);
   const root = h('div', {}, [mainEl]);
   const backing = createMockStorage({
     [STORAGE_KEYS.MEDIA_STATE]: JSON.stringify({ enabled: true, timeline: true, height: 360 })
@@ -1407,6 +1415,10 @@ test('markMedia: marks outer padding-bottom/aspect-ratio shells for poster-only 
     assert.ok(vVar.classList.contains('xtb-m-var'), 'mounted video with internal [role=group]/[lang] must still mark outer aspect-ratio');
     assert.ok(vSt1.classList.contains('xtb-m-st'), 'outer shell above mounted video aspect-ratio must get .xtb-m-st');
     assert.equal(vBody.classList.contains('xtb-m-st'), false, 'tweet body outside videoPlayer must NOT be marked');
+
+    assert.ok(xdsGroupVar.classList.contains('xtb-m-var'), 'XDS inner role=group video aspect-ratio must get .xtb-m-var');
+    assert.ok(xdsOuterVar.classList.contains('xtb-m-var'), 'XDS outer aspect-ratio shell above role=group video must also get .xtb-m-var');
+    assert.equal(xdsBody.classList.contains('xtb-m-st'), false, 'XDS tweet body with external [lang]/[role=group] must NOT be marked');
   } finally {
     mod.destroy();
   }
