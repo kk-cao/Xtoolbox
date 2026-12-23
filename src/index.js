@@ -7,6 +7,7 @@ import { createMinimalModule } from './modules/minimal/index.js';
 import { createShortMediaModule } from './modules/short-media/index.js';
 import { createViewerModule } from './modules/viewer/index.js';
 import { createXBlockModule } from './modules/xblock/index.js';
+import { createLocationModule } from './modules/location/index.js';
 
 const VERSION = typeof __XTOOLBOX_VERSION__ !== 'undefined' ? __XTOOLBOX_VERSION__ : '1.1.0';
 const TICK_MS = 2000;
@@ -23,7 +24,8 @@ function bootstrap() {
     createMinimalModule(),
     createShortMediaModule(),
     createViewerModule(),
-    createXBlockModule()
+    createXBlockModule(),
+    createLocationModule()
   ];
   const shell = createShell(mods);
 

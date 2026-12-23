@@ -8,7 +8,9 @@ export const STORAGE_KEYS = Object.freeze({
   UI_STATE: 'xtb_ui_v1', MINIMAL_ENABLED: 'xtb_minimal_enabled_v1',
   MINIMAL_SETTINGS: 'xtb_minimal_settings_v1', MEDIA_STATE: 'xtb_media_v1',
   VIEWER_ENABLED: 'xtb_viewer_enabled_v1', FILTER_ENABLED: 'xtb_filter_enabled_v1',
-  FILTER_RULES: 'xtb_filter_rules_v1', FILTER_STATS: 'xtb_filter_stats_v1'
+  FILTER_RULES: 'xtb_filter_rules_v1', FILTER_STATS: 'xtb_filter_stats_v1',
+  LOCATION_ENABLED: 'xtb_location_enabled_v1', LOCATION_SETTINGS: 'xtb_location_settings_v1',
+  LOCATION_CACHE: 'xtb_location_cache_v1'
 });
 export const GM_STORAGE_KEYS = Object.freeze({ WEBDAV_CONFIG: 'xtb_webdav_v1' });
 
@@ -20,6 +22,7 @@ const ICON_DEFS = {
   media: ['<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>', 1.75],
   viewer: ['<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>', 1.75],
   block: [BLOCK_D, 1.75], quickBlock: [BLOCK_D],
+  location: ['<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/>', 1.75],
   close: ['<path d="M18 6L6 18M6 6l12 12"/>'], scrollTop: ['<path d="M12 19V5M5 12l7-7 7 7"/>'],
   zoomOut: ['<path d="M5 12h14"/>'], zoomIn: ['<path d="M12 5v14M5 12h14"/>'],
   rotLeft: ['<path d="M3 4v6h6"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L3 10"/>'],

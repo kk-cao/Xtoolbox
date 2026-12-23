@@ -112,5 +112,12 @@ export const XTB_CSS = `:root{--xtb-g:rgb(22 24 28/.74);--xtb-s:#16181c;--xtb-tn
 @media (prefers-reduced-motion:reduce){[class*="xtb-"],[class*="xtb-"]::before,[class*="xtb-"]::after{transition-duration:.01ms!important;transition-delay:0s!important;animation-duration:.01ms!important;animation-iteration-count:1!important}.xtb-modal,.xtb-scrolltop,.xtb-toast{transform:none!important}}
 .xtb-qb-btn{justify-content:center;width:20px;height:20px;margin-left:4px;padding:0;color:var(--xtb-m);opacity:0;vertical-align:middle;flex-shrink:0;transition:opacity var(--xtb-1),color var(--xtb-1),background-color var(--xtb-1);& svg{width:14px;height:14px;display:block}}
 article:not(article article):hover .xtb-qb-btn,article[data-testid="tweet"]:hover .xtb-qb-btn,.xtb-qb-btn:focus-visible{opacity:.6;pointer-events:auto}
-.xtb-qb-btn:hover{opacity:1;color:var(--xtb-d);background:color-mix(in srgb,var(--xtb-d) 12%,transparent)}`;
+.xtb-qb-btn:hover{opacity:1;color:var(--xtb-d);background:color-mix(in srgb,var(--xtb-d) 12%,transparent)}
+.xtb-loc-badge{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin:0 0 0 6px;padding:1px 6px;border-radius:9999px;font-family:var(--xtb-fn);font-size:12px;font-weight:500;line-height:1.35;color:var(--xtb-m);background:var(--xtb-f);border:1px solid var(--xtb-line);vertical-align:middle;white-space:nowrap;cursor:default;user-select:none}
+.xtb-loc-badge::before,.xtb-loc-badge::after{content:none!important}
+.xtb-loc-badge--flag{padding:0 3px;background:transparent;border-color:transparent}
+.xtb-loc-badge--warn{border-color:color-mix(in srgb,var(--xtb-w) 45%,transparent);background:color-mix(in srgb,var(--xtb-w) 10%,transparent)}
+.xtb-loc-badge__flag{width:14px;height:14px;display:inline-block;flex-shrink:0;object-fit:contain}
+.xtb-loc-badge__emoji{font-size:13px;line-height:1}
+.xtb-loc-badge__warn{color:var(--xtb-w);font-weight:800;font-size:11px;line-height:1;margin-left:1px}`;
 export default XTB_CSS;

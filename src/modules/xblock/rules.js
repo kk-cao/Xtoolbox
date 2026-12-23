@@ -110,7 +110,7 @@ function nodeText(n) {
   if (n.nodeType === 3) return n.nodeValue || '';
   if (n.nodeType !== 1) return '';
   const t = tagOf(n);
-  if (t === 'TIME' || t === 'SVG' || n.classList?.contains?.('xtb-qb-btn')) return '';
+  if (t === 'TIME' || t === 'SVG' || n.classList?.contains?.('xtb-qb-btn') || n.classList?.contains?.('xtb-loc-badge')) return '';
   return t === 'IMG' ? n.getAttribute?.('alt') || n.alt || '' : [...(n.childNodes || [])].map(nodeText).join('');
 }
 

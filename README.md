@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-A standalone, modular Userscript productivity toolkit for X (Twitter) (`v1.3.3`). Natively integrated into the X left navigation bar (no intrusive floating orb), press `Alt+X` to open the centered frosted-glass Control Center. Automatically adapts to X's Black, Dim, and Light themes, follows the page language by default, and lets you manually switch between **中文 / EN** right from the Control Center header.
+A standalone, modular Userscript productivity toolkit for X (Twitter) (`v1.4.0`). Natively integrated into the X left navigation bar (no intrusive floating orb), press `Alt+X` to open the centered frosted-glass Control Center. Automatically adapts to X's Black, Dim, and Light themes, follows the page language by default, and lets you manually switch between **中文 / EN** right from the Control Center header.
 
 ## Screenshots
 
@@ -20,6 +20,7 @@ A standalone, modular Userscript productivity toolkit for X (Twitter) (`v1.3.3`)
 - **Compact Media**: Caps media heights across timelines, replies, and link/article covers, with Contain / Cover fit modes, real-time height slider, hover full-image preview, and video autoplay blocking.
 - **Image Viewer**: Enhances X photo modals with mouse-wheel zoom, drag-to-pan, 90° rotation, and one-click reset via an on-demand dark frosted toolbar that automatically avoids the bottom action bar.
 - **Keyword Filter**: Locally filters posts by keyword, regular expression, or username, with inline one-click quick-block buttons and optional WebDAV cloud sync (credentials isolated in Userscript GM storage). Ships with an empty rule list—fully under your control.
+- **Author Origin**: Displays each author's X "Account based in" country/region badge (with Twemoji SVG flags for Windows/Edge compatibility and proxy/VPN warning markers) inline on timelines and quoted posts, featuring viewport lazy-loading, a 30-day local cache, and automatic HTTP 429 rate-limit backoff.
 
 ## Installation & Usage
 
@@ -35,7 +36,7 @@ Requirements: Node.js 20+. The only dev dependency is `esbuild`.
 npm install          # Install esbuild
 npm run build        # Build dist/xtoolbox.user.js and dist/xtoolbox.meta.js
 npm run build:watch  # Watch source files and rebuild automatically
-npm test             # Run all 7 native Node unit test suites
+npm test             # Run all 8 native Node unit test suites
 npm run check        # Full build + unit tests + bundle smoke checks
 ```
 
@@ -50,8 +51,8 @@ Xtoolbox/
 │  ├─ index.js               # Top-level guards, module wiring & throttled scheduler
 │  ├─ core/                  # shared.js (storage/style keeper/i18n/icons/controls) & router.js
 │  ├─ ui/                    # tokens.css.js (theme tokens) & shell.js (entry & Control Center)
-│  └─ modules/               # minimal / short-media / viewer / xblock feature modules
-└─ tests/                    # 7 zero-dependency native unit & bundle smoke test suites
+│  └─ modules/               # minimal / short-media / viewer / xblock / location feature modules
+└─ tests/                    # 8 zero-dependency native unit & bundle smoke test suites
 ```
 
 ## License & Acknowledgments
