@@ -202,8 +202,17 @@ export function buildMinimalCss(settings) {
     );
   }
 
-  // 主栏宽、Grok 宽栏与右栏留白（>= 1020px）
+  // 新版 X 的 main 与 aside 并列。用同一个容器分配空间，避免加宽的正文溢出原生 600px 网格。
+  // 图标栏脱离文档流，两侧各留 96px 并预留滚动条。窄屏仍由 X 控制 aside 是否显示。
   const sbMain = s.hideRightSidebar ? 'html.xtb-search-page:not(.xtb-app-page):not(.xtb-chat-page)' : NAG;
+  const siblingLayout = `${sbMain} .xtb-main-wrap.xtb-has-sb`;
+  css.push(media('(min-width: 700px)', [
+    R(siblingLayout, `${DF};${JC};justify-self:center;width:100%;max-width:${s.iconOnlyNav ? 'calc(100vw - 208px)' : '100%'}`),
+    R(`${siblingLayout} > main`, `flex:0 1 ${tw}px;min-width:0;max-width:${tw}px;margin:0`),
+    R(`${siblingLayout} > aside`, `flex:0 0 clamp(300px, 32%, ${SB_RES}px);min-width:0`)
+  ]));
+
+  // 主栏宽、Grok 宽栏与旧版内嵌右栏留白（>= 1020px）
   desktop.push(
     R(BM, `${MWN};width:100%`),
     R(`${BM} > div`, `width:100%;${JC}`),
@@ -465,7 +474,9 @@ export function createMinimalModule() {
       const wrap = main.parentElement;
       if (wrap?.tagName === 'DIV') {
         mainWrap.add(wrap);
-        if ([...(wrap.children || [])].some((c) => c.tagName === 'HEADER' && c.getAttribute?.('role') === 'banner')) navMain.add(wrap);
+        const siblings = [...(wrap.children || [])];
+        if (siblings.some((c) => c.tagName === 'HEADER' && c.getAttribute?.('role') === 'banner')) navMain.add(wrap);
+        else if (siblings.some((c) => c.tagName === 'ASIDE') && !wrap.closest?.(`#layers,${DLG}`)) hasSb.add(wrap);
       }
       if ([...qa(SB_B, main)].some((sb) => !sb.closest?.('#layers'))) hasSb.add(main);
       for (const pc of qa(PC, main)) {

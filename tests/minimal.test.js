@@ -947,6 +947,76 @@ function createQueryableDom() {
   return { doc, root, head, body, makeEl, docListeners };
 }
 
+test('search: let the XDS timeline shrink beside the filters at every configured width', () => {
+  for (const timelineWidth of [600, 800, 1000]) {
+    for (const iconOnlyNav of [true, false]) {
+      for (const hideRightSidebar of [true, false]) {
+        const css = buildMinimalCss({ timelineWidth, iconOnlyNav, hideRightSidebar });
+        const rules = css.split('\n').filter(line => line.includes('.xtb-main-wrap.xtb-has-sb'));
+        const wrap = rules.find(line => line.includes('.xtb-has-sb{'));
+        const main = rules.find(line => line.includes('> main{'));
+        const aside = rules.find(line => line.includes('> aside{'));
+        assert.ok(wrap && main && aside);
+        for (const rule of rules) assert.equal(rule.includes('.xtb-search-page'), hideRightSidebar);
+        assert.match(wrap, /display:flex !important;justify-content:center !important/);
+        assert.equal(wrap.includes('calc(100vw - 208px)'), iconOnlyNav);
+        assert.ok(main.includes(`flex:0 1 ${timelineWidth}px !important`));
+        assert.match(main, /min-width:0 !important/);
+        assert.match(aside, /flex:0 0 clamp\(/);
+        assert.ok(!aside.includes('display:'), 'respect native hidden aside on narrow screens');
+      }
+    }
+  }
+});
+
+test('search: distinguish sibling filters from a nested aside, and clear the wrapper mark on removal', () => {
+  const prevDocument = globalThis.document, prevWindow = globalThis.window;
+  const { doc, root, body, makeEl } = createQueryableDom();
+  const wrap = makeEl('div'), main = makeEl('main'), filters = makeEl('aside');
+  main.appendChild(makeEl('aside'));
+  wrap.appendChild(main);
+  body.appendChild(wrap);
+  try {
+    globalThis.document = doc;
+    globalThis.window = { innerWidth: 1920, location: { pathname: '/search', search: '?q=test' } };
+    const mod = createMinimalModule();
+    mod.setEnabled(true);
+    assert.equal(wrap.classList.contains('xtb-has-sb'), false);
+    wrap.appendChild(filters);
+    mod.onMenuToggle();
+    assert.equal(wrap.classList.contains('xtb-has-sb'), true);
+    assert.equal(main.classList.contains('xtb-has-sb'), false);
+    assert.equal(filters.getAttribute('data-xtb-sb-hide'), null);
+    globalThis.window.location.pathname = '/u/status/123/photo/1';
+    mod.tick();
+    assert.equal(root.classList.contains('xtb-search-page'), true);
+    assert.equal(wrap.classList.contains('xtb-has-sb'), true);
+    globalThis.window.location.pathname = '/search';
+    wrap.removeChild(filters);
+    mod.onMenuToggle();
+    assert.equal(wrap.classList.contains('xtb-has-sb'), false);
+    wrap.appendChild(filters);
+    const banner = makeEl('header', { role: 'banner' });
+    wrap.appendChild(banner);
+    mod.onMenuToggle();
+    assert.equal(wrap.classList.contains('xtb-has-sb'), false, 'do not reflow legacy navigation');
+    wrap.removeChild(banner);
+    wrap.setAttribute('role', 'dialog');
+    mod.onMenuToggle();
+    assert.equal(wrap.classList.contains('xtb-has-sb'), false, 'do not reflow dialogs');
+    wrap.removeAttribute('role');
+    mod.onMenuToggle();
+    assert.equal(wrap.classList.contains('xtb-has-sb'), true);
+    mod.setEnabled(false);
+    assert.equal(wrap.classList.contains('xtb-has-sb'), false);
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
 test('createMinimalModule: JS structural marks (search-only sidebar, modal-mask, wide, act-bar, hide-views, UserCell topics) and full cleanup', () => {
   const prevDocument = globalThis.document;
   const prevWindow = globalThis.window;
