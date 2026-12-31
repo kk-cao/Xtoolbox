@@ -5,6 +5,7 @@ import { router } from './core/router.js';
 import { createShell } from './ui/shell.js';
 import { createMinimalModule } from './modules/minimal/index.js';
 import { createShortMediaModule } from './modules/short-media/index.js';
+import { createDownloadModule } from './modules/download/index.js';
 import { createViewerModule } from './modules/viewer/index.js';
 import { createXBlockModule } from './modules/xblock/index.js';
 import { createLocationModule } from './modules/location/index.js';
@@ -23,6 +24,7 @@ function bootstrap() {
   const mods = [
     createMinimalModule(),
     createShortMediaModule(),
+    createDownloadModule(),
     createViewerModule(),
     createXBlockModule(),
     createLocationModule()

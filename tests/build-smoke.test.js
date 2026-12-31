@@ -159,6 +159,9 @@ test('smoke 1: dist/xtoolbox.user.js header & bundle meet clean Xtoolbox contrac
   assert.match(header, /^\/\/ @noframes$/m);
   assert.match(header, /^\/\/ @run-at\s+document-start$/m);
   assert.match(header, /^\/\/ @connect\s+\*$/m);
+  assert.doesNotMatch(header, /^\/\/ @(require|resource)\s+/m, 'download functionality must work without remote libraries');
+  assert.ok(userJs.includes('Copyright (c) 2017 Matt DesLauriers'), 'retain the bundled gifenc license');
+  assert.ok(userJs.includes('xtb-dl-dialog') && userJs.includes('application/zip'), 'include the media picker and ZIP writer');
 
   for (const grant of ['GM_xmlhttpRequest', 'GM_getValue', 'GM_setValue', 'GM_deleteValue', 'unsafeWindow']) {
     assert.match(header, new RegExp(`^// @grant\\s+${grant}$`, 'm'), `missing @grant ${grant}`);

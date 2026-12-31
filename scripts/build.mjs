@@ -14,6 +14,7 @@ const outUserJs = path.join(distDir, 'xtoolbox.user.js');
 const outMetaJs = path.join(distDir, 'xtoolbox.meta.js');
 const banner = buildUserScriptBanner(pkg.version);
 const metaContent = `${banner}\n`;
+const gifLicense = fs.readFileSync(path.join(rootDir, 'node_modules/gifenc/LICENSE.md'), 'utf8').trim();
 
 function verifyAndEmitMeta() {
   fs.mkdirSync(distDir, { recursive: true });
@@ -56,6 +57,7 @@ const buildOptions = {
     __XTOOLBOX_VERSION__: JSON.stringify(pkg.version)
   },
   banner: { js: banner },
+  footer: { js: `/* gifenc\n${gifLicense}\n*/` },
   outfile: outUserJs,
   plugins: [postBuildPlugin]
 };
